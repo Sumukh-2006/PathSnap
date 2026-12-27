@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/d3b1daff-c813-4f28-ba65-5af4a15e3acf
 
 ## Try it live
 
-**[pathsnap-theta.vercel.app](https://pathsnap-theta.vercel.app)**: replay a real drive and compare all five methods.
+**[pathsnap-theta.vercel.app](https://pathsnap-theta.vercel.app)**: replay a real drive, watch each GPS point snap to a road, put two algorithms side by side, and inspect every mistake.
 
 ## What it does
 
