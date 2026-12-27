@@ -10,24 +10,37 @@ HOST=127.0.0.1 keeps the page local.
 """
 
 import os
+import re
 
 import requests
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, JSONResponse
 
 API = os.environ.get("MODEL_API", "http://127.0.0.1:8100/v1")
 app, http = FastAPI(), requests.Session()
 
 
-ALLOWED = ("corpus", "models", "sessions")  # what the page uses; not /maps
+# Exactly the calls the page makes. The whole path must match, so neither
+# /maps nor a path with ".." in it gets through.
+NAME = "[A-Za-z0-9_-]+"
+ALLOWED = {
+    "GET": re.compile(f"corpus|corpus/{NAME}/{NAME}/track|models|sessions/{NAME}"),
+    "POST": re.compile(f"sessions|sessions/{NAME}/(fixes|finish)"),
+}
 
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST"])
 async def proxy(path: str, request: Request) -> Response:
-    if not path.startswith(ALLOWED) or (request.method == "POST" and not path.startswith("sessions")):
+    if not ALLOWED[request.method].fullmatch(path):
         return Response(status_code=403)
-    r = http.request(request.method, f"{API}/{path}", params=request.query_params,
-                     data=await request.body(), headers={"Content-Type": "application/json"})
+    try:  # in a thread: a long poll must not hold up everyone else's requests
+        r = await run_in_threadpool(
+            http.request, request.method, f"{API}/{path}", params=request.query_params,
+            data=await request.body(), headers={"Content-Type": "application/json"}, timeout=45)
+    except requests.RequestException:
+        return JSONResponse({"error": {"code": "model_server_down",
+                                       "message": "the model server is not reachable"}}, 502)
     return Response(r.content, r.status_code, media_type=r.headers.get("Content-Type"))
 
 
@@ -50,7 +63,7 @@ def page() -> str:
   .legend i { display: inline-block; width: 22px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 3px solid; }
 </style>
 <header><h1>Route Matching</h1><select id=folder></select><select id=model></select>
-<button id=run onclick=go()>Match</button><span id=out>Pick a track and a model</span></header>
+<button id=run onclick="go().catch(fail)">Match</button><span id=out>Pick a track and a model</span></header>
 <div id=m></div><script src=https://unpkg.com/leaflet@1.9.4/dist/leaflet.js></script><script>
 const map = L.map('m').setView([50, 10], 5), T = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 L.tileLayer(T, {attribution: '&copy; OpenStreetMap contributors'}).addTo(map);
@@ -59,10 +72,12 @@ legend.onAdd = () => Object.assign(L.DomUtil.create('div', 'legend'), {innerHTML
   '<i style="border-color:#9aa5b1"></i>GPS track<br><i style="border-color:#2563eb"></i>Matched (final)<br>' +
   '<i style="border-color:#2563eb;border-top-style:dashed"></i>Matched (tentative)<br><i style="border-color:#e11d48"></i>Final route'});
 legend.addTo(map);
-const j = (u, b) => fetch('/api/' + u, b && {method: 'POST', body: JSON.stringify(b)}).then(r => r.json());
+const j = (u, b) => fetch('/api/' + u, b && {method: 'POST', body: JSON.stringify(b)}).then(async r => {
+  const d = await r.json(); if (!r.ok) throw new Error(d.error ? d.error.message : r.statusText); return d; });
+const fail = e => { out.textContent = e.message; run.disabled = false; };
 const line = (g, o) => L.polyline(g.coordinates.map(p => p.map(([x, y]) => [y, x])), o).addTo(drawn);
-j('corpus').then(c => { C = c; folder.innerHTML = c.map((r, i) => `<option value=${i}>${r.split}/${r.id}`).join(''); });
-j('models').then(ms => model.innerHTML = ms.filter(m => m.available).map(m => `<option>${m.id}`).join(''));
+j('corpus').then(c => { C = c; folder.innerHTML = c.map((r, i) => `<option value=${i}>${r.split}/${r.id}`).join(''); }).catch(fail);
+j('models').then(ms => model.innerHTML = ms.filter(m => m.available).map(m => `<option>${m.id}`).join('')).catch(fail);
 async function go() {
   const c = C[folder.value], m = model.value, {fixes} = await j(`corpus/${c.split}/${c.id}/track`);
   run.disabled = true; drawn.clearLayers();
@@ -70,7 +85,7 @@ async function go() {
   const dot = L.circleMarker([fixes[0][1], fixes[0][0]],
     {radius: 7, color: '#fff', weight: 2, fillColor: '#1f2933', fillOpacity: 1}).addTo(drawn);
   map.setView(dot.getLatLng(), 15);
-  const s = await j('sessions', {map_id: c.map_id, models: [m], options: {truth: {corpus: {split: c.split, id: c.id}}}});
+  const s = await j('sessions', {map_id: c.map_id, models: [m], options: c.has_route ? {truth: {corpus: {split: c.split, id: c.id}}} : {}});
   let tail = L.layerGroup().addTo(drawn);
   for (let i = 0; i < fixes.length; i++) {           // one GPS fix per request
     const u = (await j(`sessions/${s.session_id}/fixes`, {seq: i, fixes: [fixes[i]]})).updates[m];
@@ -86,8 +101,8 @@ async function go() {
   r = r.results[m]; run.disabled = false;
   if (r.error) return out.textContent = r.error.message;
   line(r.geometry, {color: '#e11d48', weight: 5, opacity: .85});
-  out.textContent = `${m}: ${r.route.length} arcs · ${(r.length_m / 1000).toFixed(1)} km · ` +
-    `correct fraction ${(100 * r.score.correct_fraction).toFixed(2)}%`;
+  out.textContent = `${m}: ${r.route.length} arcs · ${(r.length_m / 1000).toFixed(1)} km` +
+    (r.score ? ` · correct fraction ${(100 * r.score.correct_fraction).toFixed(2)}%` : '');
 }
 </script>"""
 

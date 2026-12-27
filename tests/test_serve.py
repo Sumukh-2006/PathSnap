@@ -16,6 +16,8 @@ FOLDER = ("train", "00000005")
 def client():
     if not (ROOT / "results" / "hmm" / "parameters.json").exists():
         pytest.skip("run `python -m hmm` first")
+    if not (ROOT / "data" / "corpus").is_dir():
+        pytest.skip("needs the course dataset, see docs/GUIDE.md")
     app = create_app(ROOT / "data" / "corpus", ROOT / "results", ROOT / "src",
                      streaming_workers=1, batch_workers=1)
     return app.test_client()

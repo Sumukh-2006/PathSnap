@@ -30,7 +30,7 @@ uv run pytest tests/test_hmm_online.py tests/test_serve.py
 | `web/static/app.js`, `web/templates/index.html` | replay page (Leaflet) |
 
 **Built:** everything in §3 except what is listed next. **Not built yet**
-(spec only): warm-up before `ready`, `GET /maps/{id}/arcs`, the off-map
+(spec only): `GET /maps/{id}/arcs`, the off-map
 check, live GPS page, reconnect-after-reload in the page, an online `mcm`.
 `learned` is `unavailable` until `src/learned/serving.py` exists with
 `match(graph, track) -> (Route, counts)`.

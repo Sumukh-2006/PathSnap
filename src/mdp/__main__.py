@@ -1,5 +1,6 @@
 """Woeltche's MDP: match every folder of every split. Nothing is measured from
-train; every value is given in mdp.hyperparameters.
+train; every value is given in mdp.hyperparameters, including the one track
+that needs its own tolerance (TRACK_TOLERANCE).
 
 Usage: uv run python -m mdp <corpus root> <results root>
 
@@ -13,7 +14,7 @@ from multiprocessing import Pool
 from pathlib import Path
 
 from dataset import Corpus, Folder, RoadGraph
-from mdp.hyperparameters import WORKERS
+from mdp.hyperparameters import SIMPLIFY_TOLERANCE, TRACK_TOLERANCE, WORKERS
 from mdp.match import match
 
 
@@ -55,7 +56,8 @@ def match_folder(job: tuple) -> dict:
     _, folder, target = job
     started: float = time.perf_counter()
     graph: RoadGraph = folder.graph()
-    route, counts = match(graph, folder.track(graph))
+    tolerance: float = TRACK_TOLERANCE.get(folder.name(), SIMPLIFY_TOLERANCE)
+    route, counts = match(graph, folder.track(graph), tolerance)
     route.write(target)
     counts["seconds"] = round(time.perf_counter() - started, 2)
     counts["split"] = folder.split

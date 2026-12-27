@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PathSnap: GPS trails to roads</title>
+<meta name="description" content="Replay a real GPS drive and compare five map-matching methods.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M6 26 14 10l8 9 5-13' fill='none' stroke='%232563eb' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+  :root { --ink:#1f2933; --soft:#52606d; --line:#dfe3e8; --route:#2563eb; --gps:#d9480f; --truth:#0f8a5f; }
+  * { box-sizing:border-box; }
+  body { margin:0; height:100dvh; display:grid; grid-template-columns:340px 1fr; color:var(--ink);
+         font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:#fff; }
+  aside { padding:22px 20px; overflow-y:auto; border-right:1px solid var(--line); }
+  h1 { font-size:24px; line-height:1.2; margin:0 0 6px; letter-spacing:-.02em; }
+  p { margin:0 0 18px; color:var(--soft); }
+  label { display:block; font-weight:600; margin:0 0 14px; }
+  select, button { font:inherit; min-height:42px; border-radius:8px; border:1px solid #b8c1cc; background:#fff; color:var(--ink); }
+  select { display:block; width:100%; margin-top:4px; padding:0 10px; font-weight:400; }
+  button { padding:0 14px; cursor:pointer; font-weight:600; }
+  #play { width:100%; background:var(--route); border-color:var(--route); color:#fff; }
+  #compare { width:100%; margin-top:8px; }
+  button:disabled { opacity:.55; cursor:default; }
+  :focus-visible { outline:3px solid #93b4f8; outline-offset:2px; }
+  #status { min-height:3em; margin:14px 0; font-variant-numeric:tabular-nums; }
+  #status.bad { color:#b42318; }
+  .key { list-style:none; margin:0 0 18px; padding:14px 0 0; border-top:1px solid var(--line); }
+  .key label { display:flex; align-items:center; gap:9px; font-weight:400; margin:0; min-height:30px; }
+  .key i { width:24px; border-top:4px solid; } .key i.dash { border-top-style:dashed; }
+  .key i.dot { width:8px; height:8px; margin:0 8px; border:0; border-radius:50%; background:var(--gps); }
+  table { width:100%; border-collapse:collapse; margin-bottom:18px; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:6px 0; border-bottom:1px solid var(--line); } td:last-child, th:last-child { text-align:right; }
+  small { color:var(--soft); display:block; } a { color:var(--route); }
+  #map { height:100%; min-height:0; background:#eef1f4; } .leaflet-tile-pane { filter:grayscale(.75) brightness(1.04); }
+  @media (max-width:760px) { body { height:auto; grid-template-columns:1fr; } aside { border:0; } #map { height:62dvh; order:-1; } }
+</style>
+</head>
+<body>
+<aside>
+  <h1>PathSnap</h1>
+  <p>GPS wanders off the road. Pick a real drive and watch a method work out which roads it took.</p>
+  <label>Drive <select id="drive"></select></label>
+  <label>Method <select id="model">
+    <option value="hmm">Hidden Markov model (point by point)</option>
+    <option value="mdp">Markov decision process</option>
+    <option value="learned">Tuned MDP</option>
+    <option value="segment">Segment features</option>
+    <option value="mcm">Multiple candidates</option>
+  </select></label>
+  <button id="play" disabled>Match this drive</button>
+  <button id="compare" disabled>Compare all five</button>
+  <div id="status" role="status">Loading drives…</div>
+  <div id="table"></div>
+  <ul class="key">
+    <li><label><input type="checkbox" id="show-gps" checked><i class="dot"></i>GPS points</label></li>
+    <li><label><input type="checkbox" id="show-route" checked><i style="color:var(--route)"></i>Matched roads</label></li>
+    <li><label><input type="checkbox" id="show-guess" checked><i class="dash" style="color:var(--route)"></i>Current guess (point by point)</label></li>
+    <li><label><input type="checkbox" id="show-truth"><i style="color:var(--truth)"></i>Roads actually driven</label></li>
+  </ul>
+  <small>Drives: <a href="https://doi.org/10.5281/zenodo.57731">Kubička et al.</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.
+  Results on this page are computed ahead of time. Built by Team 117. <a href="https://github.com/Sumukh-2006/PathSnap">Code on GitHub</a></small>
+</aside>
+<div id="map" role="region" aria-label="Map of the drive"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id), css = getComputedStyle(document.documentElement);
+const colour = (n) => css.getPropertyValue("--" + n).trim();
+const map = L.map("map", { preferCanvas: true }).setView([50, 10], 4);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+const layers = {}; for (const n of ["truth", "route", "guess", "gps"]) layers[n] = L.layerGroup();
+for (const n in layers) { const box = $("show-" + n), set = () => box.checked ? layers[n].addTo(map) : layers[n].remove(); box.onchange = set; set(); }
+const flip = (parts) => parts.map((p) => p.map(([x, y]) => [y, x]));
+const line = (parts, layer, o) => { if (parts.length) L.polyline(flip(parts), o).addTo(layer); };
+const solid = { color: colour("route"), weight: 5, opacity: .85 };
+const names = Object.fromEntries([...$("model").options].map((o) => [o.value, o.text.replace(" (point by point)", "")]));
+const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
+const pct = (r) => (100 * r.score.correct_fraction).toFixed(1) + "%";
+let turn = 0;
+
+async function get(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(`The server could not do that (error ${r.status}). Try again.`);
+  return r.json();
+}
+const busy = (on) => { $("play").disabled = $("compare").disabled = on; };
+function clear() { turn++; for (const n in layers) layers[n].clearLayers(); }
+
+async function play() {
+  clear(); const mine = turn, drive = $("drive").value, model = $("model").value;
+  busy(true); say(`Loading ${names[model]}…`);
+  try {
+    const r = await get(`/api/match/${drive}/${model}`);
+    if (mine !== turn) return;
+    const points = r.gps.map(([x, y]) => [y, x]);
+    map.fitBounds(L.latLngBounds(points), { padding: [30, 30] });
+    line(r.truth, layers.truth, { color: colour("truth"), weight: 9, opacity: .55 });
+    const steps = r.frames || Array.from({ length: 150 }, (_, i) => ({ at: Math.ceil((i + 1) * points.length / 150), settled: [], guess: [] }));
+    const wait = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 8000 / steps.length;
+    let shown = 0;
+    for (const f of steps) {
+      for (; shown < f.at; shown++) L.circleMarker(points[shown], { radius: 2.5, stroke: false, fillColor: colour("gps"), fillOpacity: .75 }).addTo(layers.gps);
+      line(f.settled, layers.route, solid);
+      layers.guess.clearLayers(); line(f.guess, layers.guess, { ...solid, dashArray: "3 9" });
+      say(`${f.at} of ${points.length} GPS points` + (r.frames ? "" : ". This method answers at the end."));
+      if (wait) await new Promise((ok) => setTimeout(ok, wait));
+      if (mine !== turn) return;
+    }
+    layers.guess.clearLayers(); layers.route.clearLayers(); line(r.route, layers.route, solid);
+    say(`${names[model]} got ${pct(r)} of this ${(r.score.true_length_m / 1000).toFixed(1)} km drive right.`);
+  } catch (e) { if (mine === turn) say(e.message, true); }
+  finally { if (mine === turn) busy(false); }
+}
+
+async function compare() {
+  clear(); const mine = turn, drive = $("drive").value, rows = [];
+  busy(true); $("table").replaceChildren();
+  try {
+    for (const m in names) {
+      say(`Loading ${names[m]}…`);
+      const r = await get(`/api/match/${drive}/${m}`);
+      if (mine !== turn) return;
+      rows.push(r); rows.sort((a, b) => b.score.correct_fraction - a.score.correct_fraction);
+      $("table").innerHTML = "<table><thead><tr><th>Method</th><th>Correct</th></tr></thead><tbody>" +
+        rows.map((x) => `<tr><td>${names[x.model]}</td><td>${pct(x)}</td></tr>`).join("") + "</tbody></table>";
+    }
+    say("One drive is a small sample. The README has results for the full test sets.");
+  } catch (e) { if (mine === turn) say(e.message, true); }
+  finally { if (mine === turn) busy(false); }
+}
+$("play").onclick = play; $("compare").onclick = compare;
+$("model").onchange = () => { clear(); busy(false); say("Ready."); };
+$("drive").onchange = () => { clear(); $("table").replaceChildren(); busy(false); say("Ready."); };
+get("/api/drives").then((ds) => {
+  $("drive").replaceChildren(...ds.map((d, i) => new Option(`Drive ${i + 1}: ${d.km} km, ${d.fixes} points`, d.id)));
+  busy(false); play();
+}).catch((e) => say(e.message, true));
+</script>
+</body>
+</html>

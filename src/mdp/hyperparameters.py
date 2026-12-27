@@ -8,6 +8,9 @@ OWN READING or OWN CHOICE are not in either.
 # Trajectory simplification (thesis 3.1.1).
 WARP_SPEED: float = 1500.0 / 3.6     # m/s: a point needing more is dropped
 SIMPLIFY_TOLERANCE: float = 5.0      # m: Douglas-Peucker
+# The one deviation from the code's default, by folder id: at 5 m this track
+# does not finish (results/mdp/deviation.md). Only `python -m mdp` applies it.
+TRACK_TOLERANCE: dict[str, float] = {"00000033": 20.0}  # m
 MEDIAN_MERGE_TOLERANCE: float = 10.0  # m: point clouds merge to their median
 # Adaptive median merge: the radius grows to half the distance to the
 # nearest road when that is larger.

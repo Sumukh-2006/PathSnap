@@ -96,6 +96,7 @@ built for the purpose, never at the repository root.
 
 | Root | Used by | Contents |
 | --- | --- | --- |
+| `data/sample` | `python -m serve` when `data/corpus` is absent, the public demo, the tests | four public drives, included in the repository |
 | `data/corpus` | default for `python -m serve` | the trips as provided |
 | `data/corpus_fixed` | benchmark grouping | the same trips plus `.tags` files, so results group by hand label |
 | `data/corpus_original` | `python -m learned measure` | clean original tracks, used only to measure the operating point |
@@ -122,6 +123,7 @@ metadata ship in `data/hand_labels/`.
 | `src/plots/` | Folium maps of a trip: road network, reference route and GPS fixes |
 | `src/serve/` | Streaming HTTP API, worker processes, the executor test |
 | `web/` | Demo pages: `minimal.py` (streaming) and `app.py` (proxy and upload) |
+| `web/hosted/` | The public demo, stateless, with results computed at build time |
 | `tests/` | Test suite |
 | `results/` | Measured parameters, predicted routes, benchmark tables, approach 5 record |
 | `docs/` | `api.md` (the HTTP contract), `dataset_analysis.pdf` (the corpus in three pages) and the derivation notes |
@@ -197,6 +199,21 @@ Two processes, one machine:
    match, so Numba compiles before the first real fix.
 2. Start the demo page and open it from whichever machine needs it.
 
+### The public demo
+
+`web/hosted/` runs on Vercel at <https://pathsnap-theta.vercel.app>. The model server above
+keeps sessions in memory, which a serverless host cannot do, so this version matches the
+sample drives ahead of time, in `build.sh`, and the page plays the results back. Run
+locally, it matches on request.
+
+```bash
+uv run python web/hosted/app.py          # locally, http://127.0.0.1:5002
+web/hosted/build.sh /tmp/pathsnap-demo   # collect only what the demo needs
+cd /tmp/pathsnap-demo
+vercel link --project pathsnap
+vercel deploy --prod
+```
+
 The model server has no authentication and must stay on `127.0.0.1`. If the page must be
 reachable from another machine, the page's default `0.0.0.0` binding is enough, and the
 port needs to be allowed through the firewall. Expose the page, never the model server.
@@ -231,7 +248,7 @@ concatenated. Only the HMM streams; the other four answer at finish.
 | `mcm` | Multiple candidate matching, score matrix |
 | `segment` | Yin et al. feature based matcher |
 | `mdp` | Woeltche's Markov decision process |
-| `learned` | Approach 5, structured hinge over a lattice |
+| `learned` | Approach 5, a tuned MDP over a lattice; its weights are hand-set, not trained |
 
 `learned` is served through `src/learned/serving.py`, which builds the lattice in memory
 and uses the frozen prototype in `results/learned/`.
@@ -280,6 +297,10 @@ stage would overwrite that file with trained weights.
 | `test_learned_truth.py` | Placing training targets on the true route |
 | `test_serve.py` | The streaming API end to end |
 | `test_fixes.py` | Tag handling |
+| `test_sample.py` | All five matchers, the server and the demo proxy on the sample drives |
+| `test_hosted.py` | The public demo's API |
+
+Tests that need the course dataset or a GPU skip themselves when it is missing.
 
 The required check for any new streaming model: on every corpus folder, pushing the fixes
 one at a time and calling finish must give exactly the route the batch matcher produces.

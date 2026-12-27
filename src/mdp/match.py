@@ -16,10 +16,11 @@ from mdp.routing import Router
 from mdp.value_iteration import Policy, solve
 
 
-def match(graph: RoadGraph, track: Track) -> tuple[Route, dict]:
+def match(graph: RoadGraph, track: Track,
+          tolerance: float = SIMPLIFY_TOLERANCE) -> tuple[Route, dict]:
     """The route driven, and counts describing the run."""
     grid: ArcGrid = ArcGrid(graph, GRID_CELL)
-    shape: TrackShape = cleaned_shape(track, grid)
+    shape: TrackShape = cleaned_shape(track, grid, tolerance)
     edges: np.ndarray = road_edges(graph)
 
     own: list[Candidates] = []
@@ -37,11 +38,12 @@ def match(graph: RoadGraph, track: Track) -> tuple[Route, dict]:
     return route, counts
 
 
-def cleaned_shape(track: Track, grid: ArcGrid) -> TrackShape:
+def cleaned_shape(track: Track, grid: ArcGrid,
+                  simplify_tolerance: float = SIMPLIFY_TOLERANCE) -> TrackShape:
     """Trajectory simplification; median merge's radius grows to half the
     distance to the nearest road where that is larger (adaptive).
     OWN CHOICE: a point with no road within RADIUS_UPPER is dropped."""
-    x, y = simplified(track, WARP_SPEED, SIMPLIFY_TOLERANCE)
+    x, y = simplified(track, WARP_SPEED, simplify_tolerance)
     tolerance: np.ndarray = np.empty(len(x))
     reachable: np.ndarray = np.ones(len(x), dtype=bool)
     for i in range(len(x)):
