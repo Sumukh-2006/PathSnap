@@ -79,3 +79,7 @@ Then open `http://localhost:5001`, pick a drive and press **Match**.
 ## Who built it
 
 An ML hackathon project by **Team 117**: **Shreyas Kulkarni**, **Sumedh Girish** and [**Sumukh Shandilya**](https://github.com/Sumukh-2006).
+
+## License
+
+The code is under the [MIT License](LICENSE). The [sample drives](data/sample/README.md) are CC BY-SA 4.0, and the bundled libraries and fonts in `web/hosted/vendor/` keep their own licences.
