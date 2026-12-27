@@ -7,6 +7,8 @@ __pycache__/
 # labels derived from its metadata are kept.
 data/*
 !data/hand_labels/
+# Four public drives (CC BY-SA 4.0), see data/sample/README.md.
+!data/sample/
 
 # Paper PDFs and their extracted text are copyrighted; the notes stay.
 literature/pdfs/

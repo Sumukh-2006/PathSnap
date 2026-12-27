@@ -9,7 +9,8 @@ separate process pool, so a slow one cannot hold up anyone's fixes.
 
 import multiprocessing as mp
 import threading
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import (Future, ProcessPoolExecutor,
+                                ThreadPoolExecutor)
 from pathlib import Path
 
 from serve import models
@@ -24,7 +25,10 @@ def serve_forever(connection, results: str) -> None:
         except (EOFError, OSError):  # the server process has gone
             return
         try:
-            if command == "open":
+            if command == "warm":
+                models.warm_up_online(results)
+                value = None
+            elif command == "open":
                 model, map_dir = arguments
                 decoders[key] = (models.open_online(model, map_dir, results),
                                  map_dir)
@@ -69,8 +73,11 @@ class Worker:
 
     def call(self, command: str, key: str, *arguments):
         with self.lock:
-            self.connection.send((command, key, *arguments))
-            ok, value = self.connection.recv()
+            try:
+                self.connection.send((command, key, *arguments))
+                ok, value = self.connection.recv()
+            except (EOFError, OSError):
+                raise RuntimeError("the matching process has stopped") from None
         if not ok:
             raise RuntimeError(value)
         return value
@@ -82,6 +89,14 @@ class Workers:
         self.streaming: list[Worker] = [Worker(context, results)
                                         for _ in range(streaming)]
         self.batch = ProcessPoolExecutor(batch, mp_context=context)
+        # One warm-up per process, so imports and Numba compilation are done
+        # before the first real fix. The pool starts a process per waiting
+        # task, so `batch` tasks reach `batch` processes.
+        self.warming: list[Future] = [self.batch.submit(models.warm_up_batch)
+                                      for _ in range(batch)]
+        starter = ThreadPoolExecutor(streaming)
+        self.warming += [starter.submit(w.call, "warm", "") for w in self.streaming]
+        starter.shutdown(wait=False)
         self.placed: dict[str, Worker] = {}
         self.lock = threading.Lock()
 
@@ -100,6 +115,11 @@ class Workers:
             worker = self.placed.pop(key, None)
             if worker is not None:
                 worker.keys.discard(key)
+
+    def ready(self) -> bool:
+        """Every process is running and has finished its warm-up match."""
+        return self.alive() and all(f.done() and f.exception() is None
+                                    for f in self.warming)
 
     def alive(self) -> bool:
         return all(w.process.is_alive() for w in self.streaming)

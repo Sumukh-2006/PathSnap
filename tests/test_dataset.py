@@ -62,6 +62,7 @@ def test_route_breaks_and_length(tmp_path: Path) -> None:
     assert route.length(graph) == pytest.approx(3 * 111.195, rel=1e-3)
 
 
+@pytest.mark.skipif(not CORPUS_ROOT.is_dir(), reason="needs the course dataset, see docs/GUIDE.md")
 def test_whole_corpus_parses() -> None:
     corpus: Corpus = Corpus.from_root(CORPUS_ROOT)
     count: int = 0

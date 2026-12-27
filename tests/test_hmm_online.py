@@ -13,6 +13,7 @@ from hmm.online import OnlineHMM
 ROOT = Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "data" / "corpus"
 RESULTS = ROOT / "results" / "hmm"
+pytestmark = pytest.mark.skipif(not CORPUS.is_dir(), reason="needs the course dataset, see docs/GUIDE.md")
 # Folders with breaks the repair cannot heal (10, 2, 185 and 16 trips),
 # hives (33), and one clean track.
 FOLDERS = ["00000001", "00000002", "00000032", "00000081", "00000033",

@@ -5,6 +5,7 @@ import itertools
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from benchmark.metrics import score_route
 from dataset import Corpus, Track
@@ -31,6 +32,7 @@ def test_piece_error_counts_metres_per_road() -> None:
     assert not tally.any()
 
 
+@pytest.mark.skipif(not (ROOT / "data" / "corpus_fixed").is_dir(), reason="needs the course dataset, see docs/GUIDE.md")
 def test_step_errors_never_undercount() -> None:
     """Theorem 2 on real lattices: for random labellings without skips, the
     summed step errors are at least the driven route's real error."""

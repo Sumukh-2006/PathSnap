@@ -10,6 +10,7 @@ class with `push(fixes) -> Update` and `finish() -> (Route, counts)`
 import hashlib
 import importlib
 import json
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -25,7 +26,7 @@ NAMES: dict[str, str] = {
     "mcm": "Multiple candidate matching (Li et al. 2023)",
     "segment": "Feature-based (Yin et al. 2018)",
     "mdp": "Woeltche MDP (map_matching_2 port)",
-    "learned": "Approach 5: learned costs",
+    "learned": "Approach 5: tuned MDP (hand-set weights)",
 }
 
 # The approach-5 session provides `match(graph, track) -> (Route, counts)`
@@ -75,6 +76,34 @@ def open_online(model: str, map_dir: str, results: str):
         p: dict = json.loads((Path(results) / "hmm" / "parameters.json").read_text())
         return OnlineHMM(graph(map_dir), p["sigma"], p["beta"])
     raise ValueError(f"{model} has no streaming decoder")
+
+
+def small_drive() -> tuple[RoadGraph, list[list[float]]]:
+    """A straight two-way road of four nodes and a drive along it."""
+    with tempfile.TemporaryDirectory() as root:
+        folder: Path = Path(root) / "warm"
+        folder.mkdir()
+        (folder / "warm.nodes").write_text("8 49\n8.002 49\n8.004 49\n8.004 49.002\n")
+        (folder / "warm.arcs").write_text("0 1\n1 0\n1 2\n2 1\n2 3\n3 2\n")
+        g: RoadGraph = RoadGraph.from_folder(folder)
+    return g, [[8 + 0.0002 * i, 49.00001, float(2 * i)] for i in range(20)]
+
+
+def warm_up_online(results: str) -> None:
+    from hmm.online import OnlineHMM
+    g, fixes = small_drive()
+    p: dict = json.loads((Path(results) / "hmm" / "parameters.json").read_text())
+    decoder = OnlineHMM(g, p["sigma"], p["beta"])
+    decoder.push(fixes)
+    decoder.finish()
+
+
+def warm_up_batch() -> None:
+    """Compiles approach 5's Numba kernels, the only compiled matcher."""
+    g, fixes = small_drive()
+    lon, lat, t = (np.array(c, dtype=np.float64) for c in zip(*fixes))
+    x, y = g.projection.to_xy(lon, lat)
+    importlib.import_module(LEARNED_MODULE).match(g, Track(lon, lat, x, y, t))
 
 
 def run_batch(model: str, map_dir: str, results: str, fixes: list,

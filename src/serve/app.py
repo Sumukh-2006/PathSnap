@@ -4,13 +4,14 @@ and results live in this process's memory, so run exactly one of it."""
 import hashlib
 import math
 import secrets
-import shutil
+import tempfile
 import threading
 import time
 from concurrent.futures import Future, wait as wait_for
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 from flask import Flask, Response, jsonify, request
 
 from dataset import Corpus, DatasetError, RoadGraph
@@ -31,6 +32,18 @@ class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str, **extra) -> None:
         super().__init__(message)
         self.status, self.code, self.message, self.extra = status, code, message, extra
+
+
+def check_map(folder: Path) -> None:
+    """Raise DatasetError unless the folder holds a usable road network."""
+    try:
+        graph: RoadGraph = RoadGraph.from_folder(folder)
+    except (ValueError, OverflowError, IndexError) as error:
+        raise DatasetError(str(error)) from None
+    if graph.node_count() == 0 or graph.arc_count() == 0:
+        raise DatasetError("a map needs at least one node and one arc")
+    if not (np.isfinite(graph.node_lon).all() and np.isfinite(graph.node_lat).all()):
+        raise DatasetError("node coordinates must be finite")
 
 
 def map_id_of(nodes: bytes, arcs: bytes) -> str:
@@ -82,7 +95,8 @@ def create_app(corpus_root: Path, results: Path, source: Path,
                 "has_route": folder.has_route(),
                 "tags": tags_file.read_text().split() if tags_file.exists() else []})
     for path in store.iterdir():
-        maps[path.name] = path
+        if not path.name.startswith("."):    # an upload that never finished
+            maps[path.name] = path
 
     unavailable: dict[str, str | None] = {m: models.availability(m, results)
                                           for m in models.MODELS}
@@ -217,7 +231,7 @@ def create_app(corpus_root: Path, results: Path, source: Path,
     @app.get("/v1/health")
     def health():
         return jsonify({
-            "ready": workers.alive(),
+            "ready": workers.ready(),
             "models": {m: {"state": "unavailable" if unavailable[m] else "ready",
                            "mode": models.mode(m)} for m in models.MODELS},
             "workers": {"streaming": len(workers.streaming),
@@ -253,16 +267,24 @@ def create_app(corpus_root: Path, results: Path, source: Path,
         mid = map_id_of(nodes, arcs)
         status = 200
         if mid not in maps:
-            folder = store / mid
-            folder.mkdir(exist_ok=True)
-            (folder / f"{mid}.nodes").write_bytes(nodes)
-            (folder / f"{mid}.arcs").write_bytes(arcs)
-            try:
-                RoadGraph.from_folder(folder)
-            except (DatasetError, ValueError) as error:
-                shutil.rmtree(folder)
-                raise ApiError(400, "invalid_map", str(error))
-            maps[mid] = folder
+            # Checked in a temporary folder and moved into the store only when
+            # valid, so a rejected map is never left behind.
+            with tempfile.TemporaryDirectory(prefix=".", dir=store) as temporary:
+                folder = Path(temporary) / mid
+                folder.mkdir()
+                (folder / f"{mid}.nodes").write_bytes(nodes)
+                (folder / f"{mid}.arcs").write_bytes(arcs)
+                try:
+                    check_map(folder)
+                except DatasetError as error:
+                    raise ApiError(400, "invalid_map",
+                                   str(error).replace(f"{folder}/", ""))
+                try:
+                    folder.rename(store / mid)
+                except OSError:
+                    if not (store / mid).is_dir():  # else: a twin upload won
+                        raise
+            maps[mid] = store / mid
             status = 201
         response = get_map(mid)
         response.status_code = status
@@ -306,7 +328,11 @@ def create_app(corpus_root: Path, results: Path, source: Path,
         for m in session.models:
             if models.mode(m) == "online":
                 key = f"{session.sid}/{m}"
-                workers.place(key, mid).call("open", key, m, session.map_dir)
+                try:
+                    workers.place(key, mid).call("open", key, m, session.map_dir)
+                except RuntimeError as error:
+                    close(session)
+                    raise ApiError(503, "model_unavailable", f"{m}: {error}")
                 session.committed[m], session.tentative[m] = [], []
         with sessions_lock:
             sessions[session.sid] = session

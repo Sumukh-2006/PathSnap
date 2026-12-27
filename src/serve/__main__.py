@@ -16,14 +16,19 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m serve")
-    parser.add_argument("--corpus", type=Path, default=ROOT / "data" / "corpus")
+    parser.add_argument("--corpus", type=Path, default=None,
+                        help="default: data/corpus, or data/sample without it")
     parser.add_argument("--results", type=Path, default=ROOT / "results")
     parser.add_argument("--port", type=int, default=8100)
     # OWN CHOICE: 8 streaming + 4 batch processes of the 16 threads.
     parser.add_argument("--streaming", type=int, default=8)
     parser.add_argument("--batch", type=int, default=4)
     args = parser.parse_args()
-    app = create_app(args.corpus, args.results, ROOT / "src",
+    corpus: Path = args.corpus or ROOT / "data" / "corpus"
+    if args.corpus is None and not corpus.is_dir():
+        corpus = ROOT / "data" / "sample"
+        print("data/corpus not found: serving the sample drives", flush=True)
+    app = create_app(corpus, args.results, ROOT / "src",
                      args.streaming, args.batch)
     # threaded: long polls and many sessions each hold a thread. No
     # reloader and one process: sessions live in this process's memory.

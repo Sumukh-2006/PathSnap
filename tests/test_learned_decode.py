@@ -4,6 +4,7 @@ learned/'s cleaning, lattice and decoder must give mdp/'s routes."""
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 import mdp.match
 from dataset import Corpus, Folder
@@ -17,6 +18,7 @@ from mdp.geometry import TrackShape
 from mdp.rewards import fail_errors
 
 CORPUS: Path = Path(__file__).parent.parent / "data" / "corpus_fixed"
+pytestmark = pytest.mark.skipif(not CORPUS.is_dir(), reason="needs the course dataset, see docs/GUIDE.md")
 TRACKS: list[tuple[str, str]] = [("train", "00000003"),
                                  ("student_test", "00000007"),
                                  ("train", "00000020")]

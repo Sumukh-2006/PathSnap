@@ -19,6 +19,10 @@
 
 https://github.com/user-attachments/assets/d3b1daff-c813-4f28-ba65-5af4a15e3acf
 
+## Try it live
+
+**[pathsnap-theta.vercel.app](https://pathsnap-theta.vercel.app)**: replay a real drive and compare all five methods.
+
 ## What it does
 
 GPS is rarely exact. Points land on the wrong street, jump around or go missing. PathSnap takes that noisy trail and works out **which roads the vehicle actually used**. This problem is called *map matching*, and it sits behind navigation, ride fares and traffic data.
@@ -38,10 +42,12 @@ Share of road distance matched correctly on 10 test drives:
 | Method | Correct | |
 |---|---|---|
 | Markov decision process | **99.3%** | `███████████████████▉` |
-| Learned model | **99.3%** | `███████████████████▉` |
+| Tuned MDP* | **99.3%** | `███████████████████▉` |
 | Segment features | 97.1% | `███████████████████▍` |
 | Hidden Markov model | 97.1% | `███████████████████▍` |
 | Multiple candidates | 76.9% | `███████████████▍    ` |
+
+\* Called `learned` in the code. It builds on the Markov decision process with GPS thinning and a noise model measured from the training drives. Its weights are set by hand, not trained: in the cross-validation folds that finished, searching for better weights did not improve held-out accuracy ([record](results/learned/record.md)).
 
 Full tables, including the training drives, are in [`results/benchmark/`](results/benchmark).
 
@@ -54,7 +60,7 @@ Full tables, including the training drives, are in [`results/benchmark/`](result
 
 ## Run it locally
 
-You need Python 3.13+, [`uv`](https://docs.astral.sh/uv/) and the dataset, which is about 300 MB and not included here. The [technical guide](docs/GUIDE.md#the-dataset) explains the folder layout.
+You need Python 3.13+ and [`uv`](https://docs.astral.sh/uv/). Four [sample drives](data/sample/README.md) are included, so this works straight away. The full dataset is about 300 MB and not included; the [technical guide](docs/GUIDE.md#the-dataset) explains the folder layout.
 
 ```bash
 git clone https://github.com/Sumukh-2006/PathSnap.git
