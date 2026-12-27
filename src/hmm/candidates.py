@@ -34,14 +34,17 @@ class GridIndex:
         self.buckets: dict[tuple[int, int], np.ndarray] = {}
         for key, arcs in buckets.items():
             self.buckets[key] = np.array(arcs, dtype=np.int64)
+        # The map's own cells: a search far away need not walk the empty ones.
+        self.columns: tuple[int, int] = (int(x0.min(initial=0)), int(x1.max(initial=0)))
+        self.rows: tuple[int, int] = (int(y0.min(initial=0)), int(y1.max(initial=0)))
 
     def arcs_near(self, x: float, y: float, radius: float) -> np.ndarray:
         """Every arc whose bounding box may come within `radius`."""
         found: list[np.ndarray] = []
-        for i in range(int(np.floor((x - radius) / self.cell)),
-                       int(np.floor((x + radius) / self.cell)) + 1):
-            for j in range(int(np.floor((y - radius) / self.cell)),
-                           int(np.floor((y + radius) / self.cell)) + 1):
+        for i in range(max(int(np.floor((x - radius) / self.cell)), self.columns[0]),
+                       min(int(np.floor((x + radius) / self.cell)), self.columns[1]) + 1):
+            for j in range(max(int(np.floor((y - radius) / self.cell)), self.rows[0]),
+                           min(int(np.floor((y + radius) / self.cell)), self.rows[1]) + 1):
                 if (i, j) in self.buckets:
                     found.append(self.buckets[(i, j)])
         if len(found) == 0:

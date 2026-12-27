@@ -1,8 +1,12 @@
 """The website: pages, uploads, and a thin proxy to the model server.
 
 Run: uv run python web/app.py   (then open http://127.0.0.1:5000)
-The model server (`python -m serve`) must be running.
+The model server (`python -m serve`) must be running. On a Mac, AirPlay may
+hold port 5000: set PORT to use another.
 """
+
+import math
+import os
 
 from flask import Flask, Response, jsonify, render_template, request
 
@@ -22,6 +26,12 @@ def relay(response) -> Response:
     """The model server's answer, status and body unchanged."""
     return Response(response.content, status=response.status_code,
                     content_type=response.headers.get("Content-Type"))
+
+
+def seconds(default: float) -> float:
+    """The long-poll time asked for, within what the model server allows."""
+    wait = request.args.get("wait", default, type=float)
+    return min(max(wait, 0.0), 30.0) if math.isfinite(wait) else default
 
 
 @app.get("/")
@@ -58,14 +68,14 @@ def push(sid):
 
 @app.post("/api/sessions/<sid>/finish")
 def finish(sid):
-    wait = float(request.args.get("wait", 25))
+    wait = seconds(25)
     return relay(client.call("POST", f"/sessions/{sid}/finish", wait=wait,
                              params={"wait": wait}))
 
 
 @app.get("/api/sessions/<sid>")
 def state(sid):
-    wait = float(request.args.get("wait", 0))
+    wait = seconds(0)
     return relay(client.call("GET", f"/sessions/{sid}", wait=wait,
                              params={"wait": wait}))
 
@@ -92,7 +102,7 @@ def upload():
     if not isinstance(mid, str):
         return relay(mid)
     fixes = []
-    for number, line in enumerate(files["track"].read().decode().splitlines(), 1):
+    for number, line in enumerate(files["track"].read().decode(errors="replace").splitlines(), 1):
         if not line.strip():
             continue
         try:
@@ -106,4 +116,4 @@ def upload():
 
 if __name__ == "__main__":
     # threaded: each long poll holds a thread while it waits.
-    app.run(host="127.0.0.1", port=5000, threaded=True)
+    app.run(host="127.0.0.1", port=int(os.environ.get("PORT", "5000")), threaded=True)

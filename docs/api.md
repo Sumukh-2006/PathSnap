@@ -256,8 +256,9 @@ accepts no more fixes.
 | `GET /sessions/{sid}/route?model=hmm` | `.route` text (committed + tentative; final after finish) |
 | `DELETE /sessions/{sid}` | ends it and frees its worker state |
 
-Idle sessions expire after 15 min (OWN CHOICE). Finished sessions are
-kept 24 h (OWN CHOICE).
+Idle sessions expire after 15 min (OWN CHOICE). When all 64 places are taken, the finished
+session left alone the longest makes room for a new one. If a worker process
+dies, its sessions report `match_failed` and a new process replaces it.
 
 ### 3.5 Errors
 
@@ -270,6 +271,7 @@ kept 24 h (OWN CHOICE).
 | 409 | `seq_gap` (body has `expected`), `session_finished` |
 | 413 | `too_large`: upload over 64 MB, more than 1 000 fixes in one request, or more than 100 000 per session (OWN CHOICE; longest corpus track 19 313) |
 | 503 | `not_ready`, `model_unavailable`, `too_many_sessions` (> 64, OWN CHOICE), with `Retry-After` |
+| 500 | `internal_error`: a bug; the details are in the server's log |
 | 500 | `match_failed`: the matcher raised. That model's status becomes `failed`; the session's other models carry on. |
 
 ---

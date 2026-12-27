@@ -9,11 +9,15 @@ separate process pool, so a slow one cannot hold up anyone's fixes.
 
 import multiprocessing as mp
 import threading
-from concurrent.futures import (Future, ProcessPoolExecutor,
-                                ThreadPoolExecutor)
+from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from serve import models
+
+# OWN CHOICE: a streaming call normally takes milliseconds. A process silent
+# for this long is stuck: it is stopped, and a new one takes its place.
+CALL_SECONDS: float = 120.0
 
 
 def serve_forever(connection, results: str) -> None:
@@ -67,14 +71,27 @@ class Worker:
         self.process = context.Process(target=serve_forever,
                                        args=(child, str(results)), daemon=True)
         self.process.start()
+        child.close()    # so that `recv` ends when the process does
         self.lock = threading.Lock()
         self.keys: set[str] = set()
         self.maps: set[str] = set()
+        self.warmed = threading.Event()
+        threading.Thread(target=self.warm, daemon=True).start()
+
+    def warm(self) -> None:
+        try:
+            self.call("warm", "")
+        except RuntimeError:
+            pass    # the model reports itself unavailable, or the process died
+        self.warmed.set()
 
     def call(self, command: str, key: str, *arguments):
         with self.lock:
             try:
                 self.connection.send((command, key, *arguments))
+                if not self.connection.poll(CALL_SECONDS):
+                    self.process.kill()
+                    raise RuntimeError("the matching process stopped responding")
                 ok, value = self.connection.recv()
             except (EOFError, OSError):
                 raise RuntimeError("the matching process has stopped") from None
@@ -84,25 +101,47 @@ class Worker:
 
 
 class Workers:
+    """A process that dies takes only its own sessions with it: the next
+    session gets a new one."""
+
     def __init__(self, results: Path, streaming: int, batch: int) -> None:
-        context = mp.get_context("spawn")  # never fork a process holding CUDA
-        self.streaming: list[Worker] = [Worker(context, results)
-                                        for _ in range(streaming)]
-        self.batch = ProcessPoolExecutor(batch, mp_context=context)
-        # One warm-up per process, so imports and Numba compilation are done
-        # before the first real fix. The pool starts a process per waiting
-        # task, so `batch` tasks reach `batch` processes.
-        self.warming: list[Future] = [self.batch.submit(models.warm_up_batch)
-                                      for _ in range(batch)]
-        starter = ThreadPoolExecutor(streaming)
-        self.warming += [starter.submit(w.call, "warm", "") for w in self.streaming]
-        starter.shutdown(wait=False)
-        self.placed: dict[str, Worker] = {}
+        self.context = mp.get_context("spawn")  # never fork a process holding CUDA
+        self.results: Path = results
+        self.batch_size: int = batch
         self.lock = threading.Lock()
+        self.placed: dict[str, Worker] = {}
+        self.streaming: list[Worker] = [Worker(self.context, results)
+                                        for _ in range(streaming)]
+        self.start_batch()
+
+    def start_batch(self) -> None:
+        """A new pool, with one warm-up per process so that imports and Numba
+        compilation are done before the first real match. The pool starts a
+        process per waiting task, so `batch_size` tasks reach them all."""
+        self.batch = ProcessPoolExecutor(self.batch_size, mp_context=self.context)
+        self.warming: list[Future] = [self.batch.submit(models.warm_up_batch)
+                                      for _ in range(self.batch_size)]
+
+    def submit(self, function, *arguments) -> Future:
+        """Run in the batch pool. One dead process breaks a whole pool, so a
+        broken one is replaced."""
+        with self.lock:
+            try:
+                return self.batch.submit(function, *arguments)
+            except BrokenProcessPool:
+                self.start_batch()
+                return self.batch.submit(function, *arguments)
+
+    def revive(self) -> None:
+        """Replace streaming processes that have died (call with the lock)."""
+        for index, worker in enumerate(self.streaming):
+            if not worker.process.is_alive():
+                self.streaming[index] = Worker(self.context, self.results)
 
     def place(self, key: str, map_id: str) -> Worker:
         """A worker that already has the map parsed, else the least busy."""
         with self.lock:
+            self.revive()
             warm = [w for w in self.streaming if map_id in w.maps]
             worker = min(warm or self.streaming, key=lambda w: len(w.keys))
             worker.keys.add(key)
@@ -118,8 +157,7 @@ class Workers:
 
     def ready(self) -> bool:
         """Every process is running and has finished its warm-up match."""
-        return self.alive() and all(f.done() and f.exception() is None
-                                    for f in self.warming)
-
-    def alive(self) -> bool:
-        return all(w.process.is_alive() for w in self.streaming)
+        with self.lock:
+            self.revive()
+            return (all(w.warmed.is_set() for w in self.streaming)
+                    and all(f.done() for f in self.warming))
