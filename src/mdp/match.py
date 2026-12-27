@@ -21,6 +21,8 @@ def match(graph: RoadGraph, track: Track,
     """The route driven, and counts describing the run."""
     grid: ArcGrid = ArcGrid(graph, GRID_CELL)
     shape: TrackShape = cleaned_shape(track, grid, tolerance)
+    if shape.point_count() == 0:
+        raise ValueError(f"no road within {RADIUS_UPPER:.0f} m of any fix")
     edges: np.ndarray = road_edges(graph)
 
     own: list[Candidates] = []

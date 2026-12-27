@@ -38,7 +38,7 @@ def call(method: str, path: str, wait: float = 0, **kwargs) -> requests.Response
     server may hold the request, so the timeout allows for it."""
     try:
         return http.request(method, API + path, timeout=wait + 15, **kwargs)
-    except requests.ConnectionError as error:
+    except requests.RequestException as error:
         raise ModelServerDown(str(error))
 
 

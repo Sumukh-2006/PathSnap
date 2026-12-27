@@ -28,6 +28,15 @@ MAX_WAIT: float = 30.0
 KEPT_RESPONSES: int = 64              # replies kept per session for retries
 
 
+def is_number(value) -> bool:
+    """A finite JSON number that fits a float; true and false are not numbers."""
+    try:
+        return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value))
+    except OverflowError:
+        return False
+
+
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str, **extra) -> None:
         super().__init__(message)
@@ -120,6 +129,10 @@ def create_app(corpus_root: Path, results: Path, source: Path,
     def too_large(_):
         return api_error(ApiError(413, "too_large", f"upload over {MAX_UPLOAD} bytes"))
 
+    @app.errorhandler(500)
+    def internal_error(_):    # Flask has logged the traceback
+        return api_error(ApiError(500, "internal_error", "the server hit an error"))
+
     def body() -> dict:
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -134,13 +147,21 @@ def create_app(corpus_root: Path, results: Path, source: Path,
         session.touched = time.monotonic()
         return session
 
-    def truth_of(options: dict) -> list[int] | None:
+    def truth_of(options: dict, mid: str) -> list[int] | None:
         truth = options.get("truth")
         if truth is None:
             return None
         if isinstance(truth, list):
-            return [int(a) for a in truth]
-        key = (truth.get("corpus", {}).get("split"), truth.get("corpus", {}).get("id"))
+            count: int = models.graph(str(maps[mid])).arc_count()
+            if len(truth) == 0 or not all(
+                    type(a) is int and 0 <= a < count for a in truth):
+                raise ApiError(400, "bad_request",
+                               f"truth must list arc ids from 0 to {count - 1}")
+            return truth
+        named = truth.get("corpus") if isinstance(truth, dict) else None
+        if not isinstance(named, dict):
+            raise ApiError(400, "bad_request", "truth must be arc ids or a corpus folder")
+        key = (str(named.get("split")), str(named.get("id")))
         if key not in folders:
             raise ApiError(400, "bad_request", f"no corpus folder {key}")
         path = folders[key] / f"{key[1]}.route"
@@ -156,7 +177,7 @@ def create_app(corpus_root: Path, results: Path, source: Path,
         fixes: list[list[float]] = []
         for index, fix in enumerate(raw):
             if (not isinstance(fix, list) or len(fix) != 3
-                    or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in fix)):
+                    or not all(is_number(v) for v in fix)):
                 raise ApiError(400, "invalid_fix", f"fix {index}: expected [lon, lat, t]")
             lon, lat, t = (float(v) for v in fix)
             if not (-180 <= lon <= 180 and -90 <= lat <= 90):
@@ -188,6 +209,16 @@ def create_app(corpus_root: Path, results: Path, source: Path,
                 del sessions[s.sid]
         for s in stale:
             close(s)
+
+    def make_room() -> None:
+        """When full, drop the finished session left alone the longest."""
+        with sessions_lock:
+            if len(sessions) < MAX_SESSIONS:
+                return
+            idle = [s for s in sessions.values() if s.finished and all(
+                r.done() for r in s.results.values() if isinstance(r, Future))]
+            if idle:
+                del sessions[min(idle, key=lambda s: s.touched).sid]
 
     def model_results(session: Session, wait: float) -> tuple[str, dict]:
         """Every model's result, waiting up to `wait` s for running ones."""
@@ -310,21 +341,24 @@ def create_app(corpus_root: Path, results: Path, source: Path,
         sweep()
         data = body()
         mid = data.get("map_id")
-        if mid not in maps:
+        if not isinstance(mid, str) or mid not in maps:
             raise ApiError(404, "unknown_map", str(mid))
         wanted = data.get("models")
         if not isinstance(wanted, list) or len(wanted) == 0:
             raise ApiError(400, "bad_request", "models must be a non-empty list")
         for m in wanted:
-            if m not in models.MODELS:
+            if not isinstance(m, str) or m not in models.MODELS:
                 raise ApiError(404, "unknown_model", str(m))
             if unavailable[m]:
                 raise ApiError(503, "model_unavailable", f"{m}: {unavailable[m]}")
+        make_room()
         if len(sessions) >= MAX_SESSIONS:
             raise ApiError(503, "too_many_sessions", f"{MAX_SESSIONS} open")
-        options = data.get("options", {}) or {}
+        options = data.get("options") or {}
+        if not isinstance(options, dict):
+            raise ApiError(400, "bad_request", "options must be an object")
         session = Session(secrets.token_urlsafe(6), mid, str(maps[mid]),
-                          list(dict.fromkeys(wanted)), truth_of(options))
+                          list(dict.fromkeys(wanted)), truth_of(options, mid))
         for m in session.models:
             if models.mode(m) == "online":
                 key = f"{session.sid}/{m}"
@@ -349,7 +383,7 @@ def create_app(corpus_root: Path, results: Path, source: Path,
         session = session_of(sid)
         data = body()
         seq = data.get("seq")
-        if not isinstance(seq, int) or seq < 0:
+        if type(seq) is not int or seq < 0:
             raise ApiError(400, "bad_request", "seq must be a non-negative integer")
         with session.lock:
             if session.finished:
@@ -417,7 +451,7 @@ def create_app(corpus_root: Path, results: Path, source: Path,
                             session.failed[m] = str(error)
                         workers.release(key)
                     else:
-                        session.results[m] = workers.batch.submit(
+                        session.results[m] = workers.submit(
                             models.run_batch, m, session.map_dir, str(results),
                             session.fixes, session.truth)
         status, out = model_results(session, wait_seconds())

@@ -4,6 +4,9 @@ server and demo page running on them."""
 
 import csv
 import io
+import multiprocessing
+import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -135,3 +138,69 @@ def test_demo_page_passes_on_only_its_own_calls() -> None:
 def test_track_33_uses_its_documented_tolerance() -> None:
     from mdp.hyperparameters import SIMPLIFY_TOLERANCE, TRACK_TOLERANCE
     assert SIMPLIFY_TOLERANCE == 5.0 and TRACK_TOLERANCE == {"00000033": 20.0}
+
+
+MAP: str = "the sample drive's map"    # stands for its id in the cases below
+
+
+@pytest.mark.parametrize("body", [
+    {"map_id": [1], "models": ["hmm"]},
+    {"map_id": MAP, "models": [{}]},
+    {"map_id": MAP, "models": ["hmm"], "options": [1]},
+    {"map_id": MAP, "models": ["hmm"], "options": {"truth": "x"}},
+    {"map_id": MAP, "models": ["hmm"], "options": {"truth": [10 ** 30]}},
+    {"map_id": MAP, "models": ["hmm"], "options": {"truth": [-1]}},
+    {"map_id": MAP, "models": ["hmm"], "options": {"truth": {"corpus": {"split": []}}}}])
+def test_malformed_session_is_refused(server, body: dict) -> None:
+    client, _ = server
+    if body["map_id"] == MAP:
+        body = body | {"map_id": client.get("/v1/corpus").get_json()[0]["map_id"]}
+    reply = client.post("/v1/sessions", json=body)
+    assert reply.status_code in (400, 404) and "error" in reply.get_json()
+
+
+def start(client, models: list[str]) -> str:
+    row = client.get("/v1/corpus").get_json()[0]
+    reply = client.post("/v1/sessions", json={"map_id": row["map_id"], "models": models})
+    assert reply.status_code == 201, reply.get_json()
+    return reply.get_json()["session_id"]
+
+
+@pytest.mark.parametrize("fix", [[10 ** 400, 1, 1], [True, True, True], [1, 2], "x"])
+def test_malformed_fix_is_refused(server, fix) -> None:
+    client, _ = server
+    reply = client.post(f"/v1/sessions/{start(client, ['hmm'])}/fixes",
+                        json={"seq": 0, "fixes": [fix]})
+    assert reply.status_code == 400
+
+
+def test_drive_off_the_map_ends_quickly() -> None:
+    fixes = [[100 + i * 1e-4, 10.0, float(i)] for i in range(5)]
+    began: float = time.monotonic()
+    for model in ["hmm", "mcm", "segment"]:
+        run_batch(model, str(FOLDERS[0].path), str(RESULTS), fixes, None)
+    for model in ["mdp", "learned"]:
+        with pytest.raises(Exception, match="no road within"):
+            run_batch(model, str(FOLDERS[0].path), str(RESULTS), fixes, None)
+    assert time.monotonic() - began < 30
+
+
+def test_finished_sessions_make_room(server) -> None:
+    client, _ = server
+    fix = fixes_of(FOLDERS[0])[:1]
+    for _ in range(70):    # the server holds 64
+        sid = start(client, ["hmm"])
+        client.post(f"/v1/sessions/{sid}/fixes", json={"seq": 0, "fixes": fix})
+        assert client.post(f"/v1/sessions/{sid}/finish").status_code == 200
+
+
+def test_server_recovers_when_its_processes_die(server) -> None:
+    client, _ = server
+    for process in multiprocessing.active_children():
+        os.kill(process.pid, signal.SIGKILL)
+    time.sleep(0.5)
+    fixes = fixes_of(FOLDERS[0])[:50]
+    sid = start(client, ["hmm", "segment"])
+    client.post(f"/v1/sessions/{sid}/fixes", json={"seq": 0, "fixes": fixes})
+    done = client.post(f"/v1/sessions/{sid}/finish?wait=30").get_json()
+    assert [done["results"][m]["status"] for m in ["hmm", "segment"]] == ["done"] * 2

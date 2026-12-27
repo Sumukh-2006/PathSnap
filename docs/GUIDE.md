@@ -123,7 +123,7 @@ metadata ship in `data/hand_labels/`.
 | `src/plots/` | Folium maps of a trip: road network, reference route and GPS fixes |
 | `src/serve/` | Streaming HTTP API, worker processes, the executor test |
 | `web/` | Demo pages: `minimal.py` (streaming) and `app.py` (proxy and upload) |
-| `web/hosted/` | The public demo, stateless, with results computed at build time |
+| `web/hosted/` | The public demo, stateless, with results computed at build time: `app.py` (API), `evidence.py` (reads out each method's decisions and mistakes), `static/` (the page's own code), `vendor/` (Leaflet, fonts, icons and their licences) |
 | `tests/` | Test suite |
 | `results/` | Measured parameters, predicted routes, benchmark tables, approach 5 record |
 | `docs/` | `api.md` (the HTTP contract), `dataset_analysis.pdf` (the corpus in three pages) and the derivation notes |
@@ -205,6 +205,14 @@ Two processes, one machine:
 keeps sessions in memory, which a serverless host cannot do, so this version matches the
 sample drives ahead of time, in `build.sh`, and the page plays the results back. Run
 locally, it matches on request.
+
+What the page shows beyond the route comes from the methods themselves. `evidence.py`
+reruns each method's own steps to read out which road position it chose for which GPS
+point, and from which candidates. The mistakes it lists add up to the same metres as the
+benchmark's score. The page's code is plain JavaScript modules, with no build step:
+`replay.js` (data), `player.js` (the clock), `mapview.js` (drawing), `tour.js` (the guided
+tour), and `panels.js`, `dock.js` and `main.js` (controls). The dark map is OpenStreetMap's standard tiles
+recoloured in the browser, with the drive's own road network drawn on top.
 
 ```bash
 uv run python web/hosted/app.py          # locally, http://127.0.0.1:5002

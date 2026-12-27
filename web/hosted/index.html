@@ -2,140 +2,169 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PathSnap: GPS trails to roads</title>
-<meta name="description" content="Replay a real GPS drive and compare five map-matching methods.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M6 26 14 10l8 9 5-13' fill='none' stroke='%232563eb' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/></svg>">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-<style>
-  :root { --ink:#1f2933; --soft:#52606d; --line:#dfe3e8; --route:#2563eb; --gps:#d9480f; --truth:#0f8a5f; }
-  * { box-sizing:border-box; }
-  body { margin:0; height:100dvh; display:grid; grid-template-columns:340px 1fr; color:var(--ink);
-         font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:#fff; }
-  aside { padding:22px 20px; overflow-y:auto; border-right:1px solid var(--line); }
-  h1 { font-size:24px; line-height:1.2; margin:0 0 6px; letter-spacing:-.02em; }
-  p { margin:0 0 18px; color:var(--soft); }
-  label { display:block; font-weight:600; margin:0 0 14px; }
-  select, button { font:inherit; min-height:42px; border-radius:8px; border:1px solid #b8c1cc; background:#fff; color:var(--ink); }
-  select { display:block; width:100%; margin-top:4px; padding:0 10px; font-weight:400; }
-  button { padding:0 14px; cursor:pointer; font-weight:600; }
-  #play { width:100%; background:var(--route); border-color:var(--route); color:#fff; }
-  #compare { width:100%; margin-top:8px; }
-  button:disabled { opacity:.55; cursor:default; }
-  :focus-visible { outline:3px solid #93b4f8; outline-offset:2px; }
-  #status { min-height:3em; margin:14px 0; font-variant-numeric:tabular-nums; }
-  #status.bad { color:#b42318; }
-  .key { list-style:none; margin:0 0 18px; padding:14px 0 0; border-top:1px solid var(--line); }
-  .key label { display:flex; align-items:center; gap:9px; font-weight:400; margin:0; min-height:30px; }
-  .key i { width:24px; border-top:4px solid; } .key i.dash { border-top-style:dashed; }
-  .key i.dot { width:8px; height:8px; margin:0 8px; border:0; border-radius:50%; background:var(--gps); }
-  table { width:100%; border-collapse:collapse; margin-bottom:18px; font-variant-numeric:tabular-nums; }
-  th, td { text-align:left; padding:6px 0; border-bottom:1px solid var(--line); } td:last-child, th:last-child { text-align:right; }
-  small { color:var(--soft); display:block; } a { color:var(--route); }
-  #map { height:100%; min-height:0; background:#eef1f4; } .leaflet-tile-pane { filter:grayscale(.75) brightness(1.04); }
-  @media (max-width:760px) { body { height:auto; grid-template-columns:1fr; } aside { border:0; } #map { height:62dvh; order:-1; } }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PathSnap: reconstructing reality from noisy GPS</title>
+<meta name="description" content="Replay real GPS drives and see how five map-matching algorithms reconstruct the roads that were driven.">
+<meta name="theme-color" content="#0B1118">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23131D28'/><path d='M8 24V14l8-6 8 6v3l-8 6' fill='none' stroke='%2322D3EE' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/><circle cx='8' cy='24' r='2.600' fill='%23FBBF24'/></svg>">
+<link rel="preload" href="/vendor/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/vendor/leaflet.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/vendor/leaflet.js" defer></script>
+<script type="module" src="/static/js/main.js"></script>
 </head>
-<body>
-<aside>
-  <h1>PathSnap</h1>
-  <p>GPS wanders off the road. Pick a real drive and watch a method work out which roads it took.</p>
-  <label>Drive <select id="drive"></select></label>
-  <label>Method <select id="model">
-    <option value="hmm">Hidden Markov model (point by point)</option>
-    <option value="mdp">Markov decision process</option>
-    <option value="learned">Tuned MDP</option>
-    <option value="segment">Segment features</option>
-    <option value="mcm">Multiple candidates</option>
-  </select></label>
-  <button id="play" disabled>Match this drive</button>
-  <button id="compare" disabled>Compare all five</button>
-  <div id="status" role="status">Loading drives…</div>
-  <div id="table"></div>
-  <ul class="key">
-    <li><label><input type="checkbox" id="show-gps" checked><i class="dot"></i>GPS points</label></li>
-    <li><label><input type="checkbox" id="show-route" checked><i style="color:var(--route)"></i>Matched roads</label></li>
-    <li><label><input type="checkbox" id="show-guess" checked><i class="dash" style="color:var(--route)"></i>Current guess (point by point)</label></li>
-    <li><label><input type="checkbox" id="show-truth"><i style="color:var(--truth)"></i>Roads actually driven</label></li>
-  </ul>
-  <small>Drives: <a href="https://doi.org/10.5281/zenodo.57731">Kubička et al.</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.
-  Results on this page are computed ahead of time. Built by Team 117. <a href="https://github.com/Sumukh-2006/PathSnap">Code on GitHub</a></small>
+<body data-mode="simulation">
+
+<header id="bar" class="glass">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 25V14l9-7 9 7v3l-9 7"/><circle cx="7" cy="25" r="2.800"/></svg>
+    <h1>PathSnap</h1>
+    <p>Reconstructing reality from noisy GPS.</p>
+  </div>
+  <nav aria-label="Main">
+    <button data-go="simulation"><svg><use href="/vendor/icons.svg#route"/></svg><span>Simulation</span></button>
+    <button data-go="compare"><svg><use href="/vendor/icons.svg#git-compare-arrows"/></svg><span>Compare</span></button>
+    <button data-go="methodology"><svg><use href="/vendor/icons.svg#book-open"/></svg><span>Methodology</span></button>
+    <i class="marker" aria-hidden="true"></i>
+    <button id="tour-start"><svg><use href="/vendor/icons.svg#compass"/></svg><span>Tour</span></button>
+    <a href="https://github.com/Sumukh-2006/PathSnap" target="_blank" rel="noopener"><svg><use href="/vendor/icons.svg#code-xml"/></svg><span>Source code</span></a>
+  </nav>
+  <i id="loading" aria-hidden="true"></i>
+</header>
+
+<main id="stage">
+  <div id="map-a" class="map" role="region" aria-label="Map of the drive"></div>
+  <div id="map-b" class="map" role="region" aria-label="Map of the drive, second algorithm"></div>
+  <div id="divider" role="slider" tabindex="0" aria-label="Divider between raw GPS and matched route" aria-valuemin="0" aria-valuemax="100" hidden>
+    <span class="left">Raw GPS</span><span class="right">Map matched</span>
+    <i><svg><use href="/vendor/icons.svg#move-horizontal"/></svg></i>
+  </div>
+</main>
+
+<div id="view" class="glass" role="radiogroup" aria-label="View">
+  <label><input type="radio" name="view" value="replay" checked><span>Replay</span></label>
+  <label><input type="radio" name="view" value="split"><span>Before and after</span></label>
+</div>
+
+<button id="side-open" class="glass" aria-controls="side"><svg><use href="/vendor/icons.svg#panel-left-open"/></svg><span>Drive and algorithm</span></button>
+<aside id="side" class="glass" aria-label="Drive and algorithm">
+  <section>
+    <h2><b>01</b> Dataset <button id="side-close" class="icon" title="Hide this panel" aria-label="Hide this panel"><svg><use href="/vendor/icons.svg#panel-left-close"/></svg></button></h2>
+    <div id="drives" role="radiogroup" aria-label="Drive"></div>
+  </section>
+  <section>
+    <h2><b>02</b> Matching engine</h2>
+    <div id="engines" role="radiogroup" aria-label="Algorithm"></div>
+  </section>
+  <section>
+    <h2><b>03</b> Analysis</h2>
+    <p id="insight"></p>
+  </section>
+  <button id="battle" class="primary"><svg><use href="/vendor/icons.svg#git-compare-arrows"/></svg>Compare algorithms</button>
 </aside>
-<div id="map" role="region" aria-label="Map of the drive"></div>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script>
-"use strict";
-const $ = (id) => document.getElementById(id), css = getComputedStyle(document.documentElement);
-const colour = (n) => css.getPropertyValue("--" + n).trim();
-const map = L.map("map", { preferCanvas: true }).setView([50, 10], 4);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
-const layers = {}; for (const n of ["truth", "route", "guess", "gps"]) layers[n] = L.layerGroup();
-for (const n in layers) { const box = $("show-" + n), set = () => box.checked ? layers[n].addTo(map) : layers[n].remove(); box.onchange = set; set(); }
-const flip = (parts) => parts.map((p) => p.map(([x, y]) => [y, x]));
-const line = (parts, layer, o) => { if (parts.length) L.polyline(flip(parts), o).addTo(layer); };
-const solid = { color: colour("route"), weight: 5, opacity: .85 };
-const names = Object.fromEntries([...$("model").options].map((o) => [o.value, o.text.replace(" (point by point)", "")]));
-const say = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "bad" : ""; };
-const pct = (r) => (100 * r.score.correct_fraction).toFixed(1) + "%";
-let turn = 0;
 
-async function get(path) {
-  const r = await fetch(path);
-  if (!r.ok) throw new Error(`The server could not do that (error ${r.status}). Try again.`);
-  return r.json();
-}
-const busy = (on) => { $("play").disabled = $("compare").disabled = on; };
-function clear() { turn++; for (const n in layers) layers[n].clearLayers(); }
+<div class="head glass" id="head-a"></div>
+<div class="head glass" id="head-b"></div>
 
-async function play() {
-  clear(); const mine = turn, drive = $("drive").value, model = $("model").value;
-  busy(true); say(`Loading ${names[model]}…`);
-  try {
-    const r = await get(`/api/match/${drive}/${model}`);
-    if (mine !== turn) return;
-    const points = r.gps.map(([x, y]) => [y, x]);
-    map.fitBounds(L.latLngBounds(points), { padding: [30, 30] });
-    line(r.truth, layers.truth, { color: colour("truth"), weight: 9, opacity: .55 });
-    const steps = r.frames || Array.from({ length: 150 }, (_, i) => ({ at: Math.ceil((i + 1) * points.length / 150), settled: [], guess: [] }));
-    const wait = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 8000 / steps.length;
-    let shown = 0;
-    for (const f of steps) {
-      for (; shown < f.at; shown++) L.circleMarker(points[shown], { radius: 2.5, stroke: false, fillColor: colour("gps"), fillOpacity: .75 }).addTo(layers.gps);
-      line(f.settled, layers.route, solid);
-      layers.guess.clearLayers(); line(f.guess, layers.guess, { ...solid, dashArray: "3 9" });
-      say(`${f.at} of ${points.length} GPS points` + (r.frames ? "" : ". This method answers at the end."));
-      if (wait) await new Promise((ok) => setTimeout(ok, wait));
-      if (mine !== turn) return;
-    }
-    layers.guess.clearLayers(); layers.route.clearLayers(); line(r.route, layers.route, solid);
-    say(`${names[model]} got ${pct(r)} of this ${(r.score.true_length_m / 1000).toFixed(1)} km drive right.`);
-  } catch (e) { if (mine === turn) say(e.message, true); }
-  finally { if (mine === turn) busy(false); }
-}
+<div id="right">
+  <details id="layers" class="glass" open>
+    <summary><svg><use href="/vendor/icons.svg#layers"/></svg><span>Layers</span><svg class="chevron"><use href="/vendor/icons.svg#chevron-down"/></svg></summary>
+    <div class="rows"></div>
+  </details>
+  <section id="stats" class="glass" aria-label="Simulation statistics"></section>
+  <section id="inspector" class="glass" aria-label="Mistake details" hidden></section>
+</div>
 
-async function compare() {
-  clear(); const mine = turn, drive = $("drive").value, rows = [];
-  busy(true); $("table").replaceChildren();
-  try {
-    for (const m in names) {
-      say(`Loading ${names[m]}…`);
-      const r = await get(`/api/match/${drive}/${m}`);
-      if (mine !== turn) return;
-      rows.push(r); rows.sort((a, b) => b.score.correct_fraction - a.score.correct_fraction);
-      $("table").innerHTML = "<table><thead><tr><th>Method</th><th>Correct</th></tr></thead><tbody>" +
-        rows.map((x) => `<tr><td>${names[x.model]}</td><td>${pct(x)}</td></tr>`).join("") + "</tbody></table>";
-    }
-    say("One drive is a small sample. The README has results for the full test sets.");
-  } catch (e) { if (mine === turn) say(e.message, true); }
-  finally { if (mine === turn) busy(false); }
-}
-$("play").onclick = play; $("compare").onclick = compare;
-$("model").onchange = () => { clear(); busy(false); say("Ready."); };
-$("drive").onchange = () => { clear(); $("table").replaceChildren(); busy(false); say("Ready."); };
-get("/api/drives").then((ds) => {
-  $("drive").replaceChildren(...ds.map((d, i) => new Option(`Drive ${i + 1}: ${d.km} km, ${d.fixes} points`, d.id)));
-  busy(false); play();
-}).catch((e) => say(e.message, true));
-</script>
+<section id="dock" class="glass" aria-label="Playback">
+  <div id="verdict"></div>
+  <div class="line">
+    <div id="timeline">
+      <i class="track"><i id="fill"></i></i>
+      <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="GPS point">
+      <div id="marks"></div>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="readout"><b id="count">0</b><span id="total"></span><span id="percent">0%</span></div>
+    <div class="transport">
+      <button class="icon" id="restart" title="Restart (R)" aria-label="Restart"><svg><use href="/vendor/icons.svg#rotate-ccw"/></svg></button>
+      <button class="icon" id="back" title="Previous GPS point" aria-label="Previous GPS point"><svg><use href="/vendor/icons.svg#skip-back"/></svg></button>
+      <button id="play" title="Play or pause (Space)" aria-label="Play"><svg><use href="/vendor/icons.svg#play"/></svg></button>
+      <button class="icon" id="next" title="Next GPS point" aria-label="Next GPS point"><svg><use href="/vendor/icons.svg#skip-forward"/></svg></button>
+      <label class="speed" title="Playback speed"><span class="hidden">Playback speed</span><select id="speed"></select></label>
+    </div>
+    <div class="camera">
+      <button class="icon" id="follow" aria-pressed="false" title="Follow the vehicle (F)" aria-label="Follow the vehicle"><svg><use href="/vendor/icons.svg#locate-fixed"/></svg></button>
+      <button class="icon" id="fit" title="Show the whole route" aria-label="Show the whole route"><svg><use href="/vendor/icons.svg#scan"/></svg></button>
+      <button class="icon" id="full" title="Full screen" aria-label="Full screen"><svg><use href="/vendor/icons.svg#expand"/></svg></button>
+    </div>
+  </div>
+</section>
+
+<div id="tip" role="tooltip" hidden></div>
+<div id="status" class="hidden" role="status"></div>
+<div id="toast" class="glass" role="alert" hidden><p></p><button>Try again</button></div>
+
+<section id="intro" class="glass" aria-label="Introduction" hidden>
+  <h2>GPS is noisy. Roads aren't.</h2>
+  <p>Explore how different algorithms reconstruct real-world driving routes from imperfect GPS observations.</p>
+  <button id="intro-tour" class="primary">Take the tour</button>
+  <button id="intro-skip" class="quiet">Explore on my own</button>
+</section>
+
+<div id="spotlight" hidden></div>
+<section id="tour" role="dialog" aria-labelledby="tour-title" aria-describedby="tour-text" hidden>
+  <h2 id="tour-title"></h2>
+  <p id="tour-text"></p>
+  <footer>
+    <span id="tour-count" class="num"></span>
+    <button id="tour-skip" class="quiet">Skip</button>
+    <button id="tour-back" class="quiet">Back</button>
+    <button id="tour-next" class="primary">Next</button>
+  </footer>
+</section>
+
+<dialog id="methodology" aria-labelledby="method-title">
+  <article>
+    <button id="method-close" class="icon" title="Close (Esc)" aria-label="Close"><svg><use href="/vendor/icons.svg#x"/></svg></button>
+    <h2 id="method-title">How PathSnap works</h2>
+    <p class="lead">A GPS recording is a trail of points. A drive is a list of roads. Map matching turns the first into the second.</p>
+
+    <figure>
+      <svg viewBox="0 0 720 210" role="img" aria-label="Scattered GPS points beside a road grid, each linked to candidate positions on nearby roads, with one connected route chosen through them">
+        <g class="d-road"><path d="M20 60H700M20 160H700M180 15V195M430 15V195M610 15V195"/></g>
+        <path class="d-route" d="M20 160H180V60H700"/>
+        <g class="d-link"><path d="M58 142V160M122 176V160M196 118H180M168 82H180M250 46V60M330 78V60M416 44V60M520 76V60M640 45V60"/></g>
+        <g class="d-other"><path d="M58 142V60M196 118V160M330 78V160M416 44H430M520 76V160"/></g>
+        <g class="d-point"><circle cx="58" cy="142" r="5"/><circle cx="122" cy="176" r="5"/><circle cx="196" cy="118" r="5"/><circle cx="168" cy="82" r="5"/><circle cx="250" cy="46" r="5"/><circle cx="330" cy="78" r="5"/><circle cx="416" cy="44" r="5"/><circle cx="520" cy="76" r="5"/><circle cx="640" cy="45" r="5"/></g>
+      </svg>
+      <figcaption>Each GPS point (amber) could belong to several nearby roads (dotted). The algorithm picks the one route (cyan) that explains all of them together.</figcaption>
+    </figure>
+
+    <h3>Why GPS points miss the road</h3>
+    <p>Signals bounce off buildings, receivers drift, and recordings have gaps, so a point can land metres away or beside a parallel street. The nearest road is often the wrong one. The drives on this page are original recordings and fairly clean; the benchmark below uses versions with extra noise and gaps.</p>
+
+    <h3>Five ways to choose the route</h3>
+    <div id="method-list"></div>
+
+    <h3>How accuracy is measured</h3>
+    <figure class="formula">
+      <p><span>accuracy</span> = <span class="over"><span>metres driven by both routes</span><span>length of the longer route</span></span></p>
+      <figcaption>Every road counts by its length, in its driving direction. Extra detours and missing roads both cost points, so an algorithm cannot win by drawing more road.</figcaption>
+    </figure>
+
+    <h3>Benchmark</h3>
+    <p id="bench-note"></p>
+    <table id="bench"><thead><tr><th scope="col">Algorithm</th><th scope="col">Road matched correctly</th></tr></thead><tbody></tbody></table>
+
+    <h3>What this page shows</h3>
+    <p>Results here are computed ahead of time by the project's own code, then replayed. The Hidden Markov model really does work live, so its replay shows what it knew at each moment. The other four answer once the drive is over, and the replay reveals that answer bit by bit. Snapping links show only positions the algorithm itself chose.</p>
+
+    <h3>Data and credits</h3>
+    <p>Built by Team 117: Shreyas Kulkarni, Sumedh Girish and Sumukh Shandilya. <a href="https://github.com/Sumukh-2006/PathSnap" target="_blank" rel="noopener">Source code on GitHub</a>.</p>
+    <p>The drives and their road networks come from <a href="https://doi.org/10.5281/zenodo.57731" target="_blank" rel="noopener">Dataset for testing and training map-matching methods</a> by Kubička, Cela, Moulin, Mounier and Niculescu, used under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. The background map is by <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</p>
+  </article>
+</dialog>
+<noscript>PathSnap needs JavaScript to draw the map.</noscript>
 </body>
 </html>
