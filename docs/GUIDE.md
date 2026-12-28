@@ -210,9 +210,10 @@ What the page shows beyond the route comes from the methods themselves. `evidenc
 reruns each method's own steps to read out which road position it chose for which GPS
 point, and from which candidates. The mistakes it lists add up to the same metres as the
 benchmark's score. The page's code is plain JavaScript modules, with no build step:
-`replay.js` (data), `player.js` (the clock), `mapview.js` (drawing), `tour.js` (the guided
-tour), and `panels.js`, `dock.js` and `main.js` (controls). The dark map is OpenStreetMap's standard tiles
-recoloured in the browser, with the drive's own road network drawn on top.
+`data.js` and `replay.js` (data), `player.js` (the clock), `mapview.js` (drawing),
+`scene.js`, `story.js` and `motion.js` (the scrolling story), `tour.js` (the guided tour),
+and `panels.js`, `dock.js` and `main.js` (controls). The dark map is OpenStreetMap's
+standard tiles recoloured in the browser, with the drive's own road network drawn on top.
 
 ```bash
 uv run python web/hosted/app.py          # locally, http://127.0.0.1:5002

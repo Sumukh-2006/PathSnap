@@ -1,13 +1,13 @@
 // The floating panels: drives, algorithms, layers, statistics, mistakes.
 
-import { calm } from "./mapview.js";
+import { calm } from "./motion.js";
 import { CAUSES, METHODS, distance, icon, nameOf, percent } from "./methods.js";
 import { metres } from "./replay.js";
 
 const $ = (id) => document.getElementById(id);
 
 /** Count a number up or down to its new value. */
-function roll(element, value, format) {
+export function roll(element, value, format) {
   cancelAnimationFrame(element.rolling);
   const from = element.value ?? value, began = performance.now();
   element.value = value;
@@ -20,7 +20,7 @@ function roll(element, value, format) {
 }
 
 /** The drive's own route, scaled to fit a small picture. */
-function thumbnail(outline) {
+export function thumbnail(outline) {
   const squash = Math.cos(outline[0][1] * Math.PI / 180), xs = outline.map((p) => p[0] * squash), ys = outline.map((p) => -p[1]);
   const [x, y, w, h] = [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
   const scale = Math.min(104 / w, 36 / h);
@@ -36,7 +36,7 @@ export function drivePanel(drives, onPick) {
 
 export function enginePanel(onPick) {
   $("engines").innerHTML = METHODS.map((m) => `<label class="engine" title="${m.brief}"><input type="radio" name="engine" value="${m.id}">
-    <b>${m.name}</b><output class="num"></output><i></i><span><span>${m.brief}</span></span></label>`).join("");
+    <b>${m.name}</b><output class="num"></output><i></i><span><span>${m.brief} <button type="button" data-explain="${m.id}">How it works</button></span></span></label>`).join("");
   $("engines").onchange = (e) => onPick(e.target.value);
 }
 
@@ -62,7 +62,7 @@ const LAYERS = [["gps", "Raw GPS points", true], ["route", "Matched roads", true
   ["truth", "Ground truth", false], ["snap", "Live snapping", false], ["roads", "Road network", true]];
 
 export function layerPanel(onChange) {
-  $("layers").querySelector(".rows").innerHTML = LAYERS.map(([id, label, on]) => `<label class="layer"><i class="key ${id}"></i><span>${label}</span>
+  $("layers").innerHTML = LAYERS.map(([id, label, on]) => `<label class="layer"><i class="key ${id}"></i><span>${label}</span>
     <input type="checkbox" role="switch" value="${id}" ${on ? "checked" : ""}></label>`).join("");
   $("layers").onchange = (e) => onChange(e.target.value, e.target.checked);
 }
@@ -72,14 +72,23 @@ export const layersOn = () => LAYERS.map(([id]) => [id, document.querySelector(`
 
 export class Stats {
   constructor() {
-    $("stats").innerHTML = `<p class="big"><output class="num" id="s-final"></output><span>Final accuracy</span></p><dl>
+    $("stats").innerHTML = `<dl>
       <div title="Share of the matched road driven so far that lies on the true route"><dt>Right so far</dt><dd id="s-live"></dd></div>
       <div><dt>GPS points</dt><dd id="s-points"></dd></div>
       <div><dt>Mistakes passed</dt><dd id="s-bad"></dd></div>
       <div><dt>Distance</dt><dd id="s-km"></dd></div></dl>`;
   }
 
-  show(replay) { this.replay = replay; roll($("s-final"), replay.score.correct_fraction, percent); }
+  show(replay) {
+    this.replay = replay;
+    const { score, mistakes } = replay, extra = score.predicted_length_m - score.overlap_m, missed = score.true_length_m - score.overlap_m;
+    roll($("s-final"), score.correct_fraction, percent);
+    $("says").textContent = !mistakes.length ? `${nameOf[replay.model]} found every road of this drive.`
+      : `${nameOf[replay.model]} ${[extra >= 1 && `added ${distance(extra)} that was never driven`, missed >= 1 && `left out ${distance(missed)}`].filter(Boolean).join(" and ") || "is off by less than a metre"}.`;
+    $("mistakes").hidden = !mistakes.length;
+    $("mistakes").querySelector("span").textContent = mistakes.length === 1 ? "Show 1 mistake" : `Show ${mistakes.length} mistakes`;
+    $("legend").querySelector(".wrong").hidden = !mistakes.length;
+  }
 
   draw(at) {
     const r = this.replay, point = Math.min(Math.floor(at), r.last), live = r.rightSoFar(at);

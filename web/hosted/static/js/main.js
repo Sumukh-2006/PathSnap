@@ -1,11 +1,14 @@
 // Ties the parts together: what is chosen, what is loaded, who draws.
 
 import { Dock } from "./dock.js";
-import { MapView, calm, twin } from "./mapview.js";
+import { get, replay } from "./data.js";
+import { MapView, twin } from "./mapview.js";
 import { METHODS, distance, nameOf, percent } from "./methods.js";
 import { Stats, drivePanel, enginePanel, insight, inspector, layerPanel, layersOn, markChoice } from "./panels.js";
+import { calm } from "./motion.js";
 import { Player } from "./player.js";
-import { Replay, metres } from "./replay.js";
+import { metres } from "./replay.js";
+import { Story } from "./story.js";
 import { Tour } from "./tour.js";
 
 const $ = (id) => document.getElementById(id);
@@ -16,23 +19,6 @@ const state = { mode: "simulation", drive: null, model: "hmm", rival: "mcm", spl
 let drives = [], shown = [], request = 0;
 
 // ---- loading -----------------------------------------------------------------
-
-const kept = new Map();
-function get(path) {
-  if (!kept.has(path)) {
-    const reply = fetch(path).catch(() => { throw new Error("No connection. Check your internet and try again."); })
-      .then((r) => { if (!r.ok) throw new Error(`The server returned error ${r.status}.`); return r.json(); });
-    reply.catch(() => kept.delete(path));
-    kept.set(path, reply);
-  }
-  return kept.get(path);
-}
-const replays = new Map();
-async function replay(drive, model) {
-  const key = `${drive}/${model}`;
-  if (!replays.has(key)) replays.set(key, new Replay(await get(`/api/match/${key}`)));
-  return replays.get(key);
-}
 
 function fail(error, again) {
   $("toast").querySelector("p").textContent = error.message;
@@ -91,7 +77,7 @@ function setFollow(on, zoom = FOLLOW_ZOOM) {
 
 // ---- showing what is chosen -------------------------------------------------------
 
-async function load({ play = false } = {}) {
+async function load({ play = false, still = false } = {}) {
   const mine = ++request, { mode, drive, model, rival } = state;
   const wanted = mode === "compare" ? [model, rival] : [model];
   document.body.classList.add("loading");
@@ -123,7 +109,7 @@ async function load({ play = false } = {}) {
     if (shown.length > 1) differences(); else views[0].split(state.split ? state.share : null);
     draw(0);
     if (newDrive && state.follow) setFollow(true);
-    else if (newDrive || newLayout) views[0].fit(!newLayout);
+    else if (newDrive || newLayout) views[0].fit(!newLayout && !still);
     if ((going || (newDrive && play)) && !calm.matches) player.play();
     else if (newDrive && calm.matches) player.seek(player.last);
   } catch (error) {
@@ -159,7 +145,7 @@ function versus() {
   const [x, y] = shown.map((r) => r.score.correct_fraction), points = 100 * Math.abs(x - y);
   const result = x === y ? `Tie at ${percent(x)}` : `${nameOf[(x > y ? a : b).model]} leads by ${points < .1 ? "less than 0.1" : points.toFixed(1)} points`;
   const [p, q] = only.map((lines) => lines.reduce((sum, line) => sum + length(line), 0));
-  const apart = p + q === 0 ? "Both drive exactly the same roads." : `Outlined: ${distance(p)} only on the left, ${distance(q)} only on the right.`;
+  const apart = p + q === 0 ? "Both drive exactly the same roads." : `Outlined: ${distance(p)} only ${narrow.matches ? "above" : "on the left"}, ${distance(q)} only ${narrow.matches ? "below" : "on the right"}.`;
   $("verdict").innerHTML = `<label><span class="hidden">Drive</span><select>${drives.map((d) => `<option value="${d.id}" ${d.id === state.drive ? "selected" : ""}>${d.place}</option>`).join("")}</select></label><b>${result}</b><span>${apart}</span>`;
   $("verdict").querySelector("select").onchange = (e) => { state.drive = e.target.value; load({ play: true }); };
 }
@@ -174,7 +160,7 @@ function inspect(side, n) {
   setFollow(false);
   player.seek(mistake.fix);
   document.body.classList.add("inspecting");
-  if (narrow.matches) setSide(false);
+  if (narrow.matches) { setSide(false); setMore(false); }
   active().forEach((other) => other.pick(other === v ? n : -1));
   inspector(shown[side], n, { onStep: (next) => inspect(side, next), onClose: closeInspector });
   v.fit(true, L.latLngBounds([...mistake.wrong, ...mistake.missed].flat()), 18);
@@ -216,8 +202,6 @@ $("divider").onkeydown = (e) => {
 // ---- moving between the parts of the site ---------------------------------------------------
 
 function go(mode) {
-  if (mode === "methodology") { $("methodology").showModal(); return navigate(mode); }
-  $("methodology").close();
   navigate(mode);
   if (mode === state.mode) return;
   state.mode = mode;
@@ -225,7 +209,7 @@ function go(mode) {
   setSide(!narrow.matches);
   $("divider").hidden = mode === "compare" || !state.split;
   if (views[0]) views[0].split(null);
-  $("layers").open = mode !== "compare" && !narrow.matches;
+  setMore(false);
   return load();
 }
 function navigate(mode) {
@@ -236,17 +220,23 @@ function navigate(mode) {
   }
 }
 function remember() {
+  if (document.body.dataset.scene === "story") return;
   history.replaceState(null, "", state.mode === "compare" ? `#compare/${state.drive}/${state.model}/${state.rival}` : `#${state.drive}/${state.model}`);
 }
-function recall() {
-  const parts = location.hash.slice(1).split("/"), known = (m) => METHODS.some((x) => x.id === m);
-  if (parts[0] === "compare") { state.mode = "compare"; parts.shift(); }
+function recall(address) {
+  const parts = address.slice(1).split("/"), known = (m) => METHODS.some((x) => x.id === m);
+  if (parts[0] === "compare") { state.mode = "compare"; parts.shift(); } else state.mode = "simulation";
   state.drive = drives.some((d) => d.id === parts[0]) ? parts[0] : drives[0].id;
   if (known(parts[1])) state.model = parts[1];
   if (known(parts[2])) state.rival = parts[2];
   if (state.rival === state.model) state.rival = state.model === "mcm" ? "hmm" : "mcm";
 }
 
+function setMore(open) {
+  $("extras").hidden = !open;
+  $("more").setAttribute("aria-expanded", open);
+  $("more").querySelector("span").textContent = open ? "Fewer options" : "More options";
+}
 function setSide(open) { document.body.classList.toggle("side-closed", !open); }
 
 // ---- controls ---------------------------------------------------------------------------------
@@ -255,16 +245,19 @@ for (const button of document.querySelectorAll("[data-go]")) button.onclick = ()
 $("battle").onclick = () => { if (state.rival === state.model) state.rival = state.model === "mcm" ? "hmm" : "mcm"; go("compare"); };
 $("side-close").onclick = () => { setSide(false); $("side-open").focus(); };
 $("side-open").onclick = () => { setSide(true); $("side-close").focus(); };
+$("more").onclick = () => setMore($("extras").hidden);
+$("mistakes").onclick = () => {
+  const sizes = shown[0].mistakes.map((m) => m.wrongMetres + m.missedMetres);
+  setMore(false);
+  inspect(0, sizes.indexOf(Math.max(...sizes)));      // the biggest says most
+};
 $("follow").onclick = () => setFollow(!state.follow);
 $("fit").onclick = () => { setFollow(false); views[0]?.fit(); };
 $("full").hidden = !document.fullscreenEnabled;
 $("full").onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); };
 document.onfullscreenchange = () => { $("full").querySelector("use").setAttribute("href", `/vendor/icons.svg#${document.fullscreenElement ? "shrink" : "expand"}`); };
 document.querySelectorAll("input[name=view]").forEach((input) => { input.onchange = () => setSplit(input.value === "split"); });
-$("method-close").onclick = () => $("methodology").close();
-$("methodology").onclick = (e) => { if (e.target === $("methodology")) $("methodology").close(); };
-$("methodology").onclose = () => navigate(state.mode);
-addEventListener("resize", () => navigate($("methodology").open ? "methodology" : state.mode));
+addEventListener("resize", () => navigate(state.mode));
 document.fonts?.ready.then(() => navigate(state.mode));
 
 layerPanel((name, on) => {
@@ -275,20 +268,29 @@ drivePanel([], () => {});
 enginePanel((model) => { state.model = model; if (state.rival === model) state.rival = model === "mcm" ? "hmm" : "mcm"; if (narrow.matches) setSide(false); load(); });
 heads();
 
-const KEYS = { " ": () => player.toggle(), ArrowLeft: () => player.seek(player.at - SEEK), ArrowRight: () => player.seek(player.at + SEEK),
+/** The algorithm above or below the current one in the list. */
+function nextModel(by) {
+  if (state.mode !== "simulation") return;
+  const at = METHODS.findIndex((m) => m.id === state.model) + by;
+  if (METHODS[at]) document.querySelector(`input[name=engine][value="${METHODS[at].id}"]`).click();
+}
+const KEYS = { ArrowUp: () => nextModel(-1), ArrowDown: () => nextModel(1), " ": () => player.toggle(), ArrowLeft: () => player.seek(player.at - SEEK), ArrowRight: () => player.seek(player.at + SEEK),
   f: () => setFollow(!state.follow), r: () => player.seek(0) };
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { closeInspector(); hideIntro(); if (narrow.matches) setSide(false); return; }
+  if (document.body.dataset.scene !== "lab") return;
+  if (tour.open) return;           // the tour's own buttons have the keyboard
+  if (e.key === "Escape") { closeInspector(); setMore(false); if (narrow.matches) setSide(false); return; }
   const act = KEYS[e.key.length > 1 ? e.key : e.key.toLowerCase()], on = document.activeElement;
-  if (!act || !shown.length || e.ctrlKey || e.metaKey || e.altKey || $("methodology").open) return;
+  if (!act || !shown.length || e.ctrlKey || e.metaKey || e.altKey) return;
   // Someone using the keyboard on a control needs its keys. After a mouse
   // click the control only happens to hold the focus.
   if (on?.matches("select, input[type=range]") && e.key !== " ") return;
   if (on?.matches("select") || (on?.matches("button, input, a, summary") && on.matches(":focus-visible"))) return;
   if (on?.matches("button, summary, a, input")) on.blur();
   e.preventDefault();
+  e.stopPropagation();
   act();
-});
+}, true);                          // before the map, which would use the arrows to pan
 
 // ---- the tour ----------------------------------------------------------------------------------
 
@@ -299,9 +301,8 @@ function setSwitch(name, on) { if (switchOf(name).checked !== on) switchOf(name)
 
 /** Put the page into one exact state, whatever it was in. */
 async function setScene({ mode = "simulation", drive = state.drive, model = state.model, rival = state.rival, split = false, snap = false,
-  layers = false, side = false, mistake = null, play = false }) {
-  hideIntro();
-  $("methodology").close();
+  more = false, side = false, mistake = null, play = false }) {
+  hideOffer();
   closeInspector();
   const same = mode === state.mode && drive === state.drive && model === state.model && rival === state.rival;
   Object.assign(state, { drive, model, rival: rival === model ? (model === "mcm" ? "hmm" : "mcm") : rival });
@@ -311,16 +312,16 @@ async function setScene({ mode = "simulation", drive = state.drive, model = stat
   setSwitch("snap", snap);
   if (!split && !snap && state.follow) { setFollow(false); views[0]?.fit(); }
   setSide(side || !narrow.matches);
-  $("layers").open = layers || (mode === "simulation" && !narrow.matches);
+  setMore(more);
   if (mistake !== null && shown[0]?.mistakes[mistake]) inspect(0, mistake);
   else if (play && !calm.matches) player.play();
 }
 const tour = new Tour({ setScene, async onEnd() {
-  const { at, playing, layersOpen, sideOpen, follow, ...scene } = before;
+  const { at, playing, moreOpen, sideOpen, follow, ...scene } = before;
   before = null;
   await setScene(scene);
   setSide(sideOpen);
-  $("layers").open = layersOpen;
+  setMore(moreOpen);
   player.pause();
   player.seek(at);
   if (follow !== state.follow) setFollow(follow);
@@ -329,51 +330,151 @@ const tour = new Tour({ setScene, async onEnd() {
 function startTour() {
   if (!shown.length || tour.open || before) return;
   before = { mode: state.mode, drive: state.drive, model: state.model, rival: state.rival, split: state.split, snap: switchOf("snap").checked,
-    follow: state.follow, at: player.at, playing: player.playing, layersOpen: $("layers").open, sideOpen: !document.body.classList.contains("side-closed") };
+    follow: state.follow, at: player.at, playing: player.playing, moreOpen: !$("extras").hidden, sideOpen: !document.body.classList.contains("side-closed") };
   tour.start();
 }
 $("tour-start").onclick = startTour;
 
-// ---- first visit ------------------------------------------------------------------------------
-
-function hideIntro() {
-  if ($("intro").hidden || $("intro").classList.contains("leaving")) return;
-  $("intro").classList.add("leaving");
-  setTimeout(() => { $("intro").hidden = true; }, 250);
-}
-function welcome() {
+/** The first time the map is seen, offer to show it around. */
+function offer() {
   try {
-    if (localStorage.getItem("pathsnap-tour-offered")) return;
-    localStorage.setItem("pathsnap-tour-offered", "1");
-  } catch { return; }   // storage is blocked: better no greeting than one every time
-  $("intro").hidden = false;
-  $("intro-tour").onclick = startTour;
-  $("intro-skip").onclick = hideIntro;
-  document.getElementById("stage").addEventListener("pointerdown", hideIntro, { once: true });
+    if (localStorage.getItem("pathsnap-map-tour")) return;
+    localStorage.setItem("pathsnap-map-tour", "1");
+  } catch { return; }              // storage is blocked: better no offer than one every time
+  $("offer").hidden = false;
 }
+function hideOffer() { $("offer").hidden = true; }
+$("offer-yes").onclick = startTour;
+$("offer-no").onclick = hideOffer;
 
-async function methodology() {
-  const { drives: count, scores, sigma } = await get("/api/benchmark");
-  $("method-list").innerHTML = METHODS.map((m) => `<details name="method"><summary><b>${m.name}</b><span>${m.brief}</span></summary>
-    <ol>${m.steps.map((s) => `<li>${s.replace("{sigma}", sigma)}</li>`).join("")}</ol><p>Source: ${m.paper}.</p></details>`).join("");
-  $("bench-note").textContent = `Share of road distance matched correctly over ${count} test drives with added noise and gaps. These are the project's measured results, not the drives on this page.`;
-  $("bench").tBodies[0].innerHTML = [...METHODS].sort((a, b) => scores[b.id] - scores[a.id])
-    .map((m) => `<tr><th scope="row">${m.name}</th><td><i style="--share:${scores[m.id]}"></i><span class="num">${percent(scores[m.id])}</span></td></tr>`).join("");
-}
+// ---- the story and the map ------------------------------------------------------------------------
 
-async function start() {
-  try {
-    drives = await get("/api/drives");
+let ready = null, moving = false, late = false;
+
+/** What the map needs once, whenever it is first opened. */
+function prepare() {
+  ready ??= get("/api/drives").then((found) => {
+    drives = found;
     drivePanel(drives, (drive) => { state.drive = drive; if (narrow.matches) setSide(false); load({ play: true }); });
-    recall();
-    document.body.dataset.mode = state.mode;
     setSide(!narrow.matches);
-    $("layers").open = state.mode !== "compare" && !narrow.matches && innerHeight > 700;
-    navigate(state.mode);
-    await load({ play: true });
     document.body.classList.add("ready");
-    welcome();
-    methodology().catch(() => {});
-  } catch (error) { fail(error, start); }
+  });
+  ready.catch(() => { ready = null; });
+  return ready;
 }
-start();
+
+/** Draw a drive on the map while the story still covers it. Returns the view. */
+async function stage(chosen) {
+  await prepare();
+  Object.assign(state, { mode: "simulation" }, chosen);
+  // Fetched before anything is drawn, so that a failure leaves the story standing.
+  const [roads, answer] = await Promise.all([get(`/api/roads/${state.drive}`), replay(state.drive, "hmm"), replay(state.drive, state.model)]);
+  if (state.rival === state.model) state.rival = state.model === "mcm" ? "hmm" : "mcm";
+  document.body.dataset.mode = state.mode;
+  setMore(false);
+  if (state.split) setSplit(false);
+  setFollow(false);
+  await load({ still: true });
+  player.pause();
+  views[0].fit(false);
+  const { lat, lng } = views[0].map.getCenter();
+  return { roads, replay: answer, centre: [lat, lng], zoom: views[0].map.getZoom() };
+}
+/** A drive may be chosen next: have it ready. */
+async function near(drive) {
+  if (moving) return;
+  try {
+    const { centre, zoom } = await stage({ drive, model: "hmm" });
+    if (!moving) await story.expect(centre, zoom, 4000);
+  } catch { /* choosing it will report what is wrong */ }
+}
+
+/** Open the map. From the story, its camera flies to the drive first. */
+async function openMap({ address = null, ...chosen } = {}) {
+  if (moving) return;
+  moving = true;
+  $("toast").hidden = true;
+  const arrived = document.body.dataset.scene === "lab", flying = !arrived && address === null;
+  if (flying) { story.depart(); document.body.classList.add("waiting"); }
+  try {
+    if (flying) {
+      await story.land(await stage(chosen));
+      history.pushState(null, "", `#${state.drive}/${state.model}`);
+    } else {
+      await prepare();
+      if (address !== null) recall(address);
+      document.body.dataset.mode = state.mode;
+      setMore(false);
+      await load({ still: true });
+      player.pause();
+    }
+    if (!arrived) {
+      document.body.dataset.scene = "both";
+      if (!calm.matches) await arrive();
+    }
+    document.body.dataset.scene = "lab";
+    $("lab").inert = false;
+    $("story").inert = true;
+    story.depart();
+    story.rest();
+    navigate(state.mode);
+    if (flying) $("to-story").focus({ preventScroll: true });
+    if (!calm.matches) player.play(); else player.seek(player.last);
+    if (state.mode === "simulation") offer();
+  } catch (error) {
+    if (!arrived) story.comeBack();
+    fail(error, () => openMap({ address, ...chosen }));
+  }
+  settle();
+}
+
+/** The map screen fades in over the same view, and its panels slide into place. */
+function arrive() {
+  const ease = "cubic-bezier(.2, .8, .3, 1)", shift = narrow.matches ? "0 24px" : "-28px 0";
+  for (const [id, from] of [["bar", "0 -20px"], ["side", shift], ["right", "28px 0"], ["dock", "0 28px"]]) $(id).animate({ translate: [from, "0 0"] }, { duration: 520, easing: ease });
+  return $("lab").animate({ opacity: [0, 1] }, { duration: 380, easing: "ease-out" }).finished;
+}
+
+async function openStory({ remembered = false, explain = null } = {}) {
+  if (moving || document.body.dataset.scene === "story") return;
+  moving = true;
+  player.pause();
+  request++;                       // a drive still loading must not start playing
+  document.body.classList.remove("loading");
+  closeInspector();
+  hideOffer();
+  $("lab").inert = true;           // at once: a click while it fades would change the address
+  $("story").inert = false;
+  story.comeBack();
+  if (explain) story.explain(explain);
+  document.body.dataset.scene = "both";
+  if (!remembered) history.pushState(null, "", location.pathname + location.search);
+  if (!calm.matches) await $("lab").animate({ opacity: [1, 0] }, { duration: 340, easing: "ease-in-out" }).finished;
+  document.body.dataset.scene = "story";
+  $("story").focus({ preventScroll: true });
+  settle();
+}
+document.addEventListener("click", (e) => { const link = e.target.closest("[data-explain]"); if (link) { e.preventDefault(); openStory({ explain: link.dataset.explain }); } });
+$("to-story").onclick = $("story-link").onclick = () => openStory();
+/** The explanation once had an address of its own; it is a chapter now. */
+function oldAddress() {
+  if (location.hash !== "#methodology") return;
+  history.replaceState(null, "", location.pathname + location.search);
+  story.explain("hmm");
+}
+/** Show what the address names. Back or Forward pressed on the way is obeyed on arrival. */
+function visit() {
+  if (moving) { late = true; return; }
+  oldAddress();
+  if (location.hash) openMap({ address: location.hash }); else openStory({ remembered: true });
+}
+function settle() {
+  moving = false;
+  if (late) { late = false; visit(); }
+}
+addEventListener("popstate", visit);
+
+const story = new Story({ onOpen: openMap, onNear: near, onFail: fail });
+oldAddress();
+if (location.hash) openMap({ address: location.hash });
+else story.wake();

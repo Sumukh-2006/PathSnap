@@ -9,19 +9,21 @@ const STOPS = [
   { at: "#drives", scene: { side: true }, title: "Pick a real drive",
     text: "Four recorded drives from Russia, Italy and Japan. The small line on each card is the shape of its route." },
   { at: "#engines", scene: { side: true, model: "mcm" }, title: "Choose who does the matching",
-    text: "Five algorithms, each with its accuracy on this drive. We switched to Multiple candidates, because it makes mistakes worth seeing." },
+    text: "Five algorithms, each with its accuracy on this drive. We switched to Multiple candidates, because it makes mistakes worth seeing. The up and down arrows switch between them." },
   { at: "#dock", scene: { model: "mcm", play: true }, title: "Control the replay",
-    text: "Play, drag the bar, step one GPS point at a time, or go up to 8×. The buttons on the right follow the vehicle and show the whole route. On a keyboard, use Space, the arrows, F and R." },
+    text: "Play, drag the bar, step one GPS point at a time, or go up to 8×. The buttons on the right follow the vehicle and show the whole route. On a keyboard, use Space, the left and right arrows, F and R." },
+  { at: "#result", scene: { model: "mcm" }, title: "Read the result",
+    text: "How much of the road is right, and what went wrong in plain words. \"More options\" opens everything else." },
   { at: "#inspector", scene: { model: "mcm", mistake: 3 }, title: "Look inside a mistake",
     text: "Each red mark on the playback bar is a mistake. Click one, or a red road on the map, to see what went wrong and by how far. The arrows go to the next one." },
-  { at: "#layers", scene: { model: "mcm", layers: true, snap: true, play: true }, title: "Watch points snap to roads",
+  { at: "#layers", scene: { model: "mcm", more: true, snap: true, play: true }, title: "Watch points snap to roads",
     text: "Live snapping links each GPS point to the road the algorithm chose. Grey dots are candidates it turned down. The other switches show or hide each layer, including the true route." },
-  { at: "#view", scene: { model: "mcm", split: true, play: true }, title: "See before and after",
+  { at: "#view", scene: { model: "mcm", more: true, split: true, play: true }, title: "See before and after",
     text: "Raw GPS on the left, the matched route on the right. Drag the white handle across the map." },
   { at: "#dock", scene: { mode: "compare", model: "mcm", play: true }, title: "Put two algorithms side by side",
     text: "Both maps move and play together. Pick an algorithm above each map; the result is shown here. Roads that only one of them chose are outlined." },
-  { at: "[data-go=methodology]", scene: {}, title: "Find out how it works",
-    text: "Methodology explains every algorithm, how accuracy is measured, and the full benchmark. That's the tour. You can take it again from Tour, up here." },
+  { at: "#story-link", scene: {}, title: "Want to know why it works?",
+    text: "The story explains the problem, all five algorithms and how they are scored. That's the tour. You can take it again from Tour, up here." },
 ];
 
 export class Tour {
@@ -36,7 +38,7 @@ export class Tour {
     $("tour-skip").onclick = () => this.end();
     // Before the page's own shortcuts, so that Escape ends only the tour.
     addEventListener("keydown", (e) => {
-      if (this.open && e.key === "Escape" && !$("methodology").open) { e.stopImmediatePropagation(); this.end(); }
+      if (this.open && e.key === "Escape") { e.stopImmediatePropagation(); this.end(); }
     }, true);
   }
 

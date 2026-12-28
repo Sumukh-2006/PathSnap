@@ -110,13 +110,22 @@ def test_unknown_names_are_404() -> None:
 def test_everything_the_page_loads_is_served() -> None:
     page: str = client.get("/").text
     links: list[str] = re.findall(r'(?:src|href)="(/(?:static|vendor)/[^"#]+)', page)
-    script: str = client.get("/static/js/main.js").text
-    links += [f"/static/js/{name}" for name in re.findall(r'from "\./([^"]+)"', script)]
-    assert len(set(links)) > 8
+    scripts: str = "".join(p.read_text() for p in (ROOT / "web/hosted/static/js").glob("*.js"))
+    links += [f"/static/js/{name}" for name in re.findall(r'from "\./([^"]+)"', scripts)]
+    assert len(set(links)) > 12
     assert all(client.get(link).status_code == 200 for link in links)
     icons: str = client.get("/vendor/icons.svg").text
-    assert all(f'id="{name}"' in icons for name in re.findall(r"icons\.svg#([a-z0-9-]+)", page))
+    assert all(f'id="{name}"' in icons for name in re.findall(r"icons\.svg#([a-z0-9-]+)", page + scripts))
     assert client.head("/").status_code == 200
+
+
+def test_scripts_only_look_up_ids_the_page_has() -> None:
+    """The scripts find their parts by id; a renamed one would break the page."""
+    folder: Path = ROOT / "web" / "hosted"
+    scripts: str = "".join(p.read_text() for p in (folder / "static" / "js").glob("*.js"))
+    ids: set[str] = set(re.findall(r'id="([^"$]+)"', (folder / "index.html").read_text() + scripts))
+    wanted: set[str] = set(re.findall(r'(?:\$|getElementById)\("([\w-]+)"\)', scripts))
+    assert len(wanted) > 40 and wanted <= ids, wanted - ids
 
 
 def test_only_the_pages_own_files_are_served() -> None:
