@@ -3,80 +3,181 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>PathSnap: reconstructing reality from noisy GPS</title>
-<meta name="description" content="Replay real GPS drives and see how five map-matching algorithms reconstruct the roads that were driven.">
+<title>PathSnap: GPS lies. Find the real road.</title>
+<meta name="description" content="Scroll through one real drive and see how five algorithms work out which roads were driven from GPS that misses them. Then explore the map yourself.">
 <meta name="theme-color" content="#0B1118">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23131D28'/><path d='M8 24V14l8-6 8 6v3l-8 6' fill='none' stroke='%2322D3EE' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/><circle cx='8' cy='24' r='2.600' fill='%23FBBF24'/></svg>">
 <link rel="preload" href="/vendor/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/vendor/leaflet.css">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/story.css">
 <script src="/vendor/leaflet.js" defer></script>
 <script type="module" src="/static/js/main.js"></script>
 </head>
-<body data-mode="simulation">
+<body data-mode="simulation" data-scene="story">
+
+<div id="story-stage" aria-hidden="true"><canvas id="tiles"></canvas><canvas id="scene"></canvas><i id="scrim"></i></div>
+
+<header id="story-bar">
+  <button id="to-top" class="brand" title="Back to the start"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 25V14l9-7 9 7v3l-9 7"/><circle cx="7" cy="25" r="2.800"/></svg><span>PathSnap</span></button>
+  <button id="skip" class="pill" data-magnet="10">Skip to the map <svg aria-hidden="true"><use href="/vendor/icons.svg#arrow-right"/></svg></button>
+</header>
+<nav id="road" aria-label="Chapters"></nav>
+<p id="story-credit">Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</p>
+
+<main id="story" tabindex="-1">
+  <section class="ch" id="ch-lies" data-name="GPS lies" style="--long:3.4">
+    <div class="pane">
+      <div class="beat">
+        <h1 class="kinetic">GPS lies.</h1>
+        <p>These <span data-fact="points">916</span> dots are one real drive through Veliky Novgorod, Russia. <span id="mess">The mess is ours, the dots are real.</span></p>
+        <p class="cue"><i></i><span id="cue">Scroll<span class="keys"> or press ↓</span> to put them back</span></p>
+      </div>
+      <div class="beat">
+        <h2 class="kinetic">In order. Still wrong.</h2>
+        <p>Signals bounce off buildings and receivers drift, so the dots land beside the road. The white lines show how far each one missed.</p>
+        <p class="fact"><b data-fact="miss">30 m</b> is the biggest miss on this drive.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="ch" id="ch-which" data-name="Which road?" style="--long:2.2">
+    <div class="pane">
+      <div class="beat">
+        <h2 class="kinetic">So which road is it?</h2>
+        <p>The simple answer is the nearest one. Drag the amber dot and watch it snap. A nudge of a few metres and you are on another street.</p>
+        <p class="fact" id="pull" aria-live="off"></p>
+        <p class="small">A small demo on the drive's real road network.</p>
+      </div>
+      <button id="probe" aria-label="GPS point. Drag it, or move it with the arrow keys."><span>Drag me</span></button>
+    </div>
+  </section>
+
+  <section class="ch" id="ch-think" data-name="Watch it think" style="--long:5">
+    <div class="pane">
+      <div class="beat">
+        <h2 class="kinetic">Watch it think.</h2>
+        <p>A better method looks at the whole trail, not one dot. Keep scrolling and you are driving.</p>
+      </div>
+      <div class="beat">
+        <h2 class="kinetic">First, a guess.</h2>
+        <p>The dotted road is its best idea so far. It weighs how close each road is against how far you would really have to drive.</p>
+      </div>
+      <div class="beat">
+        <h2 class="kinetic">Then, certainty.</h2>
+        <p>The road turns solid once every route that could still win agrees on it. From there it never changes its mind.</p>
+      </div>
+      <div class="beat">
+        <h2 class="kinetic">Every road, found.</h2>
+        <p class="fact"><b data-fact="right">100%</b> of the <span data-fact="km">6.7 km</span> matched, from dots that kept missing the road.</p>
+      </div>
+      <p id="meter" aria-hidden="true"><i></i><span></span></p>
+    </div>
+  </section>
+
+  <section class="ch" id="ch-lens" data-name="Two answers" style="--long:2.4">
+    <div class="pane">
+      <div class="beat">
+        <h2 class="kinetic">Same drive, two answers.</h2>
+        <p>Move the glass over the map. Around it is the Hidden Markov model. Inside is Multiple candidates, which goes by closeness alone.</p>
+        <p class="fact"><b data-fact="other-km">8.0 km</b> of road for a <span data-fact="km">6.7 km</span> drive. <em>Red</em> is road that was never driven.</p>
+      </div>
+      <button id="lens" aria-label="Glass showing the other algorithm's route. Drag it, or move it with the arrow keys."></button>
+    </div>
+  </section>
+
+  <section class="ch flow" id="ch-five" data-name="Five methods">
+    <header>
+      <h2 class="kinetic">Five ways to solve it.</h2>
+      <p>Each one matched the same <span data-fact="bench">10</span> harder drives, with extra noise and gaps. The number is how much of the road it got right. Pick one to see how it works.</p>
+    </header>
+    <div id="bento"></div>
+    <div class="notes">
+      <p><b>What you are watching.</b> Every route here is the algorithm's real answer, worked out ahead of time and replayed. Only the Hidden Markov model works live, so its replay shows what it knew at each moment. The other four answer once the drive is over.</p>
+      <p><b>Why 100% and 97% can both be true.</b> The drives you can replay are the original, fairly clean recordings. The scores above come from versions with noise and gaps added.</p>
+    </div>
+  </section>
+
+  <section class="ch flow" id="ch-you" data-name="Your turn">
+    <header>
+      <h2 class="kinetic">Your turn.</h2>
+      <p>Pick a drive. You will get the full map: play it back, switch algorithms, and find every mistake.</p>
+    </header>
+    <div id="picks"></div>
+    <footer>
+      <p>Built by Team 117: Shreyas Kulkarni, Sumedh Girish and Sumukh Shandilya. <a href="https://github.com/Sumukh-2006/PathSnap" target="_blank" rel="noopener">Source code</a></p>
+      <p>Drives and roads: <a href="https://doi.org/10.5281/zenodo.57731" target="_blank" rel="noopener">Kubička et al.</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a></p>
+    </footer>
+  </section>
+</main>
+
+<div id="lab" inert>
 
 <header id="bar" class="glass">
-  <div class="brand">
+  <button class="brand" id="to-story" title="Back to the story">
     <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 25V14l9-7 9 7v3l-9 7"/><circle cx="7" cy="25" r="2.800"/></svg>
-    <h1>PathSnap</h1>
-    <p>Reconstructing reality from noisy GPS.</p>
-  </div>
+    <span>PathSnap</span>
+  </button>
   <nav aria-label="Main">
-    <button data-go="simulation"><svg><use href="/vendor/icons.svg#route"/></svg><span>Simulation</span></button>
+    <button id="story-link"><svg><use href="/vendor/icons.svg#compass"/></svg><span>Story</span></button>
+    <button data-go="simulation"><svg><use href="/vendor/icons.svg#route"/></svg><span>Explore</span></button>
     <button data-go="compare"><svg><use href="/vendor/icons.svg#git-compare-arrows"/></svg><span>Compare</span></button>
-    <button data-go="methodology"><svg><use href="/vendor/icons.svg#book-open"/></svg><span>Methodology</span></button>
     <i class="marker" aria-hidden="true"></i>
-    <button id="tour-start"><svg><use href="/vendor/icons.svg#compass"/></svg><span>Tour</span></button>
+    <button id="tour-start"><svg><use href="/vendor/icons.svg#info"/></svg><span>Tour</span></button>
     <a href="https://github.com/Sumukh-2006/PathSnap" target="_blank" rel="noopener"><svg><use href="/vendor/icons.svg#code-xml"/></svg><span>Source code</span></a>
   </nav>
   <i id="loading" aria-hidden="true"></i>
 </header>
 
-<main id="stage">
+<div id="stage" role="region" aria-label="Map">
   <div id="map-a" class="map" role="region" aria-label="Map of the drive"></div>
   <div id="map-b" class="map" role="region" aria-label="Map of the drive, second algorithm"></div>
   <div id="divider" role="slider" tabindex="0" aria-label="Divider between raw GPS and matched route" aria-valuemin="0" aria-valuemax="100" hidden>
     <span class="left">Raw GPS</span><span class="right">Map matched</span>
     <i><svg><use href="/vendor/icons.svg#move-horizontal"/></svg></i>
   </div>
-</main>
-
-<div id="view" class="glass" role="radiogroup" aria-label="View">
-  <label><input type="radio" name="view" value="replay" checked><span>Replay</span></label>
-  <label><input type="radio" name="view" value="split"><span>Before and after</span></label>
 </div>
 
 <button id="side-open" class="glass" aria-controls="side"><svg><use href="/vendor/icons.svg#panel-left-open"/></svg><span>Drive and algorithm</span></button>
 <aside id="side" class="glass" aria-label="Drive and algorithm">
   <section>
-    <h2><b>01</b> Dataset <button id="side-close" class="icon" title="Hide this panel" aria-label="Hide this panel"><svg><use href="/vendor/icons.svg#panel-left-close"/></svg></button></h2>
+    <h2>1. Pick a drive <button id="side-close" class="icon" title="Hide this panel" aria-label="Hide this panel"><svg><use href="/vendor/icons.svg#panel-left-close"/></svg></button></h2>
     <div id="drives" role="radiogroup" aria-label="Drive"></div>
   </section>
   <section>
-    <h2><b>02</b> Matching engine</h2>
+    <h2>2. Pick an algorithm</h2>
     <div id="engines" role="radiogroup" aria-label="Algorithm"></div>
   </section>
-  <section>
-    <h2><b>03</b> Analysis</h2>
-    <p id="insight"></p>
-  </section>
-  <button id="battle" class="primary"><svg><use href="/vendor/icons.svg#git-compare-arrows"/></svg>Compare algorithms</button>
+  <button id="battle" class="primary"><svg><use href="/vendor/icons.svg#git-compare-arrows"/></svg>Compare two</button>
 </aside>
 
 <div class="head glass" id="head-a"></div>
 <div class="head glass" id="head-b"></div>
 
 <div id="right">
-  <details id="layers" class="glass" open>
-    <summary><svg><use href="/vendor/icons.svg#layers"/></svg><span>Layers</span><svg class="chevron"><use href="/vendor/icons.svg#chevron-down"/></svg></summary>
-    <div class="rows"></div>
-  </details>
-  <section id="stats" class="glass" aria-label="Simulation statistics"></section>
+  <section id="result" class="glass" aria-label="Result">
+    <p class="big"><output class="num" id="s-final"></output><span>of the road is right</span></p>
+    <p id="says"></p>
+    <button id="mistakes" class="quiet"><svg aria-hidden="true"><use href="/vendor/icons.svg#triangle-alert"/></svg><span></span></button>
+    <button id="more" class="quiet" aria-expanded="false" aria-controls="extras"><svg aria-hidden="true"><use href="/vendor/icons.svg#layers"/></svg><span>More options</span><svg aria-hidden="true"><use href="/vendor/icons.svg#chevron-down"/></svg></button>
+  </section>
+  <div id="extras" class="glass" hidden>
+    <div id="view" role="radiogroup" aria-label="View">
+      <label><input type="radio" name="view" value="replay" checked><span>Replay</span></label>
+      <label><input type="radio" name="view" value="split"><span>Before and after</span></label>
+    </div>
+    <h2>Show on the map</h2>
+    <div id="layers"></div>
+    <h2>This replay</h2>
+    <div id="stats"></div>
+    <p id="insight"></p>
+  </div>
   <section id="inspector" class="glass" aria-label="Mistake details" hidden></section>
 </div>
 
 <section id="dock" class="glass" aria-label="Playback">
   <div id="verdict"></div>
+  <p id="legend"><span><i class="key gps"></i>GPS points</span><span><i class="key route"></i>Road it chose</span><span class="wrong"><i class="key bad"></i>Mistake</span></p>
   <div class="line">
     <div id="timeline">
       <i class="track"><i id="fill"></i></i>
@@ -103,13 +204,11 @@
 
 <div id="tip" role="tooltip" hidden></div>
 <div id="status" class="hidden" role="status"></div>
-<div id="toast" class="glass" role="alert" hidden><p></p><button>Try again</button></div>
 
-<section id="intro" class="glass" aria-label="Introduction" hidden>
-  <h2>GPS is noisy. Roads aren't.</h2>
-  <p>Explore how different algorithms reconstruct real-world driving routes from imperfect GPS observations.</p>
-  <button id="intro-tour" class="primary">Take the tour</button>
-  <button id="intro-skip" class="quiet">Explore on my own</button>
+<section id="offer" class="glass" aria-label="Tour" hidden>
+  <p><b>First time here?</b> See what everything does in under a minute.</p>
+  <button id="offer-yes" class="primary">Show me around</button>
+  <button id="offer-no" class="quiet">No thanks</button>
 </section>
 
 <div id="spotlight" hidden></div>
@@ -124,47 +223,9 @@
   </footer>
 </section>
 
-<dialog id="methodology" aria-labelledby="method-title">
-  <article>
-    <button id="method-close" class="icon" title="Close (Esc)" aria-label="Close"><svg><use href="/vendor/icons.svg#x"/></svg></button>
-    <h2 id="method-title">How PathSnap works</h2>
-    <p class="lead">A GPS recording is a trail of points. A drive is a list of roads. Map matching turns the first into the second.</p>
+</div>
 
-    <figure>
-      <svg viewBox="0 0 720 210" role="img" aria-label="Scattered GPS points beside a road grid, each linked to candidate positions on nearby roads, with one connected route chosen through them">
-        <g class="d-road"><path d="M20 60H700M20 160H700M180 15V195M430 15V195M610 15V195"/></g>
-        <path class="d-route" d="M20 160H180V60H700"/>
-        <g class="d-link"><path d="M58 142V160M122 176V160M196 118H180M168 82H180M250 46V60M330 78V60M416 44V60M520 76V60M640 45V60"/></g>
-        <g class="d-other"><path d="M58 142V60M196 118V160M330 78V160M416 44H430M520 76V160"/></g>
-        <g class="d-point"><circle cx="58" cy="142" r="5"/><circle cx="122" cy="176" r="5"/><circle cx="196" cy="118" r="5"/><circle cx="168" cy="82" r="5"/><circle cx="250" cy="46" r="5"/><circle cx="330" cy="78" r="5"/><circle cx="416" cy="44" r="5"/><circle cx="520" cy="76" r="5"/><circle cx="640" cy="45" r="5"/></g>
-      </svg>
-      <figcaption>Each GPS point (amber) could belong to several nearby roads (dotted). The algorithm picks the one route (cyan) that explains all of them together.</figcaption>
-    </figure>
-
-    <h3>Why GPS points miss the road</h3>
-    <p>Signals bounce off buildings, receivers drift, and recordings have gaps, so a point can land metres away or beside a parallel street. The nearest road is often the wrong one. The drives on this page are original recordings and fairly clean; the benchmark below uses versions with extra noise and gaps.</p>
-
-    <h3>Five ways to choose the route</h3>
-    <div id="method-list"></div>
-
-    <h3>How accuracy is measured</h3>
-    <figure class="formula">
-      <p><span>accuracy</span> = <span class="over"><span>metres driven by both routes</span><span>length of the longer route</span></span></p>
-      <figcaption>Every road counts by its length, in its driving direction. Extra detours and missing roads both cost points, so an algorithm cannot win by drawing more road.</figcaption>
-    </figure>
-
-    <h3>Benchmark</h3>
-    <p id="bench-note"></p>
-    <table id="bench"><thead><tr><th scope="col">Algorithm</th><th scope="col">Road matched correctly</th></tr></thead><tbody></tbody></table>
-
-    <h3>What this page shows</h3>
-    <p>Results here are computed ahead of time by the project's own code, then replayed. The Hidden Markov model really does work live, so its replay shows what it knew at each moment. The other four answer once the drive is over, and the replay reveals that answer bit by bit. Snapping links show only positions the algorithm itself chose.</p>
-
-    <h3>Data and credits</h3>
-    <p>Built by Team 117: Shreyas Kulkarni, Sumedh Girish and Sumukh Shandilya. <a href="https://github.com/Sumukh-2006/PathSnap" target="_blank" rel="noopener">Source code on GitHub</a>.</p>
-    <p>The drives and their road networks come from <a href="https://doi.org/10.5281/zenodo.57731" target="_blank" rel="noopener">Dataset for testing and training map-matching methods</a> by Kubička, Cela, Moulin, Mounier and Niculescu, used under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. The background map is by <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</p>
-  </article>
-</dialog>
+<div id="toast" class="glass" role="alert" hidden><p></p><button>Try again</button></div>
 <noscript>PathSnap needs JavaScript to draw the map.</noscript>
 </body>
 </html>

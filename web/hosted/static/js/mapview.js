@@ -1,7 +1,8 @@
 // One Leaflet map that draws a replay. It knows nothing about the controls.
 /* global L */
 
-export const calm = matchMedia("(prefers-reduced-motion: reduce)");
+import { calm } from "./motion.js";
+
 const colour = (name) => getComputedStyle(document.documentElement).getPropertyValue("--" + name).trim();
 const CLOSE = 15;       // from this zoom on, single GPS points are told apart
 const LINKS = 14;       // snapping links kept on screen
@@ -44,8 +45,9 @@ export class MapView {
     this.onMistake = onMistake;
     this.map = L.map(element, { zoomControl: false, zoomSnap: .25, wheelPxPerZoomLevel: 90, attributionControl: false }).setView([48, 40], 4);
     L.control.attribution({ position: "bottomright", prefix: '<a href="https://leafletjs.com">Leaflet</a>' }).addTo(this.map);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, className: "base",
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(this.map);
+    const base = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, className: "base",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' });
+    this.map.once("moveend", () => base.addTo(this.map));      // not before there is a place to show
     this.groups = {};
     PANES.forEach((name, i) => {
       const pane = this.map.createPane(name);
@@ -265,15 +267,28 @@ export class MapView {
 
   fit(animate = true, bounds = this.replay && L.latLngBounds(this.replay.points), maxZoom = 19) {
     if (!bounds) return;
-    const p = this.padding();
-    this.map.fitBounds(bounds, { paddingTopLeft: [p.left + 40, p.top + 48], paddingBottomRight: [p.right + 40, p.bottom + 32],
-      maxZoom, animate: animate && !calm.matches });
+    const { centre, zoom } = this.framing(bounds, maxZoom);
+    this.#show(centre, zoom, animate);
+  }
+  #show(centre, zoom, animate = true) {
+    // Leaflet ignores a new view while a zoom is still running, so end that zoom first.
+    const { map } = this, go = (options) => { if (map._animatingZoom) map._onZoomTransitionEnd(); map.setView(centre, zoom, options); };
+    go({ animate: animate && !calm.matches });
+    // A zoom may also have been waiting for this frame, and would now lead away again.
+    requestAnimationFrame(() => { if (map._animatingZoom && !map._animateToCenter.equals(centre)) go({ animate: false }); });
+  }
+  /** The view that shows these bounds between the panels. */
+  framing(bounds, maxZoom = 19) {
+    const p = this.padding(), first = L.point(p.left + 40, p.top + 48), last = L.point(p.right + 40, p.bottom + 32), box = L.latLngBounds(bounds);
+    const zoom = Math.min(maxZoom, this.map.getBoundsZoom(box, false, first.add(last)));
+    const middle = this.map.project(box.getSouthWest(), zoom).add(this.map.project(box.getNorthEast(), zoom)).divideBy(2);
+    return { centre: this.map.unproject(middle.add(last.subtract(first).divideBy(2)), zoom), zoom };
   }
 
   /** Bring a spot to the middle of the uncovered part, at least this close. */
   goTo(spot, zoom = this.map.getZoom()) {
     const centre = this.map.unproject(this.map.project(spot, zoom).subtract(this.#offCentre()), zoom);
-    this.map.setView(centre, zoom, { animate: !calm.matches });
+    this.#show(centre, zoom);
   }
 
   /** Ease towards a spot; called on every frame while following. */
